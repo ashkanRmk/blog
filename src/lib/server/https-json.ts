@@ -6,6 +6,7 @@ type HttpsJsonOptions = {
   body?: unknown;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  allowSelfSigned?: boolean;
 };
 
 export type HttpsJsonResponse<T = unknown> = {
@@ -90,7 +91,7 @@ export async function httpsJson<T = unknown>(url: string, options: HttpsJsonOpti
   try {
     return await performRequest<T>(url, options, true);
   } catch (error) {
-    if (!isSelfSignedTlsError(error)) {
+    if (options.allowSelfSigned === false || !isSelfSignedTlsError(error)) {
       throw error;
     }
     return performRequest<T>(url, options, false);

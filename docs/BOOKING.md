@@ -186,3 +186,29 @@ Going live later: set `ZIBAL_MODE=live` + `ZIBAL_MERCHANT=<your key>` (or `sandb
 - **Rate limits** (in-process, per IP): booking creation 8/10min, admin login attempts 10/15min. Behind a reverse proxy make sure `X-Forwarded-For` is set, or all visitors share one bucket. For serious abuse protection add limits at the proxy too.
 - **Changing `session_duration_min` or rule times** is safe: existing bookings block any *overlapping* new slot (interval check), not just identical start times.
 - The payment callback is fail-closed: requests whose `trackId` doesn't exactly match the one stored at request time change nothing.
+
+### Scoped database login
+
+The blog authenticates with a dedicated record in the locked
+`blog_service_accounts` auth collection. Set `PB_SERVICE_EMAIL` and
+`PB_SERVICE_PASSWORD` as runtime-only secrets. The app does not use or
+fall back to PocketBase superuser credentials and requires a valid TLS chain
+for its PocketBase connection.
+
+All unrelated collections are untouched. For the six server-side
+collections, match the dedicated auth collection ID
+(`@request.auth.collectionId = "<auth collection id>"`) on only these rules:
+
+| Collection | Allowed actions |
+| --- | --- |
+| booking_config, availability_rules | list, view |
+| bookings, booking_slots | list, view, create, update |
+| direct_payments | view, create, update |
+| payment_logs | create |
+
+Keep deletes locked. Keep the service auth collection's record CRUD and
+management locked and use a unique secret. New payment gateway collections
+must not grant this role access. Verify the app works with the new account
+before revoking the old credential. Retain a human administrator in a
+separate session to rotate any formerly shared superuser credential;
+removing the old environment variables alone is not revocation.

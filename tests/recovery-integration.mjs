@@ -34,6 +34,14 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
       res.writeHead(status, {"content-type": "application/json"});
       res.end(JSON.stringify(data));
     };
+    if (url.pathname === "/api/collections/blog_service_accounts/auth-with-password") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const data = JSON.parse(Buffer.concat(chunks).toString());
+      return req.method === "POST" && data.identity === "fixture@example.invalid" && data.password === "fixture-only"
+        ? reply(200, {token:"fixture-scoped-token"}) : reply(400, {});
+    }
+    if (req.headers.authorization !== "fixture-scoped-token") return reply(403, {});
     if (!name) return reply(404, {message: "unexpected fixture URL"});
     const rows = bucket(name);
     if (req.method === "GET" && key) return rows.has(key) ? reply(200, rows.get(key)) : reply(404, {});
@@ -76,7 +84,7 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   const port = await ephemeral();
   const base = `http://${host}:${port}`;
   const child = spawn(process.execPath, ["dist/server/entry.mjs"], {
-    env: { PATH: process.env.PATH, NODE_ENV: "production", HOST: host, PORT: String(port), SITE_URL: base,
+    env: { PATH: process.env.PATH, NODE_ENV: "production", PB_SERVICE_EMAIL: "fixture@example.invalid", PB_SERVICE_PASSWORD: "fixture-only", HOST: host, PORT: String(port), SITE_URL: base,
       PB_URL: `http://${host}:${pb.address().port}`, ZIBAL_MODE: "mock", ZIBAL_ALLOW_MOCK: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });

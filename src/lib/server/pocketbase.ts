@@ -38,37 +38,28 @@ function pbBaseUrl(): string {
 
 let cachedToken: string | null = null;
 
-// Superuser credentials are required as soon as the collections are locked
-// (which they must be — see docs/BOOKING.md). Without them we still try
-// unauthenticated so a half-configured instance fails loudly at the request
-// level instead of at import time.
-function hasAdminCredentials(): boolean {
-  return Boolean(getEnv("PB_ADMIN_EMAIL") && getEnv("PB_ADMIN_PASSWORD"));
+function serviceCredentials(): { identity: string; password: string } | null {
+  const serviceEmail = getEnv("PB_SERVICE_EMAIL");
+  const servicePassword = getEnv("PB_SERVICE_PASSWORD");
+  if (serviceEmail || servicePassword) {
+    return { identity: requireEnv("PB_SERVICE_EMAIL"), password: requireEnv("PB_SERVICE_PASSWORD") };
+  }
+  if (process.env.NODE_ENV === "production") throw new Error("Missing required PocketBase service credentials");
+  return null;
 }
 
-async function authenticate(): Promise<string> {
-  const identity = requireEnv("PB_ADMIN_EMAIL");
-  const password = requireEnv("PB_ADMIN_PASSWORD");
-  const body = { identity, password };
-
-  // PocketBase >= 0.23 exposes superusers as an auth collection; older versions use /api/admins.
-  for (const path of ["/api/collections/_superusers/auth-with-password", "/api/admins/auth-with-password"]) {
-    const response = await httpsJson<PbAuthResponse>(`${pbBaseUrl()}${path}`, {
-      method: "POST",
-      body,
-    });
-
-    if (response.status === 200 && response.json?.token) {
-      cachedToken = response.json.token;
-      return cachedToken;
-    }
-
-    if (response.status !== 404) {
-      throw new PbRequestError(response.status, response.json as PbErrorBody | null, path);
-    }
+async function authenticate(body: { identity: string; password: string }): Promise<string> {
+  const path = "/api/collections/blog_service_accounts/auth-with-password";
+  const response = await httpsJson<PbAuthResponse>(`${pbBaseUrl()}${path}`, {
+    method: "POST",
+    body,
+    allowSelfSigned: false,
+  });
+  if (response.status !== 200 || !response.json?.token) {
+    throw new PbRequestError(response.status, response.json as PbErrorBody | null, path);
   }
-
-  throw new Error("PocketBase superuser auth endpoint not found");
+  cachedToken = response.json.token;
+  return cachedToken;
 }
 
 async function pbRequest<T>(
@@ -77,14 +68,8 @@ async function pbRequest<T>(
   options: { body?: unknown; query?: Record<string, string> } = {},
   allowReauth = true
 ): Promise<T> {
-  let token: string | null = null;
-  if (hasAdminCredentials()) {
-    token = cachedToken ?? (await authenticate());
-  } else {
-    console.warn(
-      "PB_ADMIN_EMAIL/PB_ADMIN_PASSWORD are not set — talking to PocketBase unauthenticated. Lock the collections and set the credentials."
-    );
-  }
+  const credentials = serviceCredentials();
+  const token = credentials ? cachedToken ?? (await authenticate(credentials)) : null;
 
   const url = new URL(`${pbBaseUrl()}${path}`);
   for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -95,6 +80,7 @@ async function pbRequest<T>(
     method,
     body: options.body,
     headers: token ? { authorization: token } : undefined,
+    allowSelfSigned: false,
   });
 
   if ((response.status === 401 || response.status === 403) && token) {
