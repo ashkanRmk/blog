@@ -1,0 +1,37 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+
+const socials = [
+  ["یوتیوب", "https://www.youtube.com/HappyDeveloper"],
+  ["تلگرام", "https://t.me/happydeveloper_tlg"],
+  ["اینستاگرام", "https://www.instagram.com/happy_developer/"],
+  ["لینکدین", "https://www.linkedin.com/in/ashkanrmk/"],
+];
+const offers = [
+  ["مشاوره و منتورینگ", "/consult"],
+  ["مشاوره تیم‌ها و کسب‌وکارها", "/b2b"],
+  ["کُلَب", "https://kollab.ir/"],
+];
+---
+<PageLayout title="اشکان رحمانی | Happy Developer" description="توسعه‌دهنده نرم‌افزار، تولیدکننده محتوا و مشاور فنی">
+  <Container>
+    <div class="animate mx-auto max-w-lg space-y-8 text-center">
+      <header class="space-y-3">
+        <h1 class="text-3xl font-black text-black dark:text-white">اشکان رحمانی</h1>
+        <p lang="en" dir="ltr" class="font-bold">Happy Developer</p>
+        <p>توسعه‌دهنده نرم‌افزار، تولیدکننده محتوا و مشاور فنی</p>
+      </header>
+      <nav aria-label="شبکه‌های اجتماعی" class="grid grid-cols-2 gap-3">
+        {socials.map(([label, href]) => (
+          <a class="rounded-xl border border-black/15 px-3 py-3 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10" href={href}>{label}</a>
+        ))}
+      </nav>
+      <nav aria-label="خدمات" class="grid gap-3">
+        {offers.map(([label, href]) => (
+          <a class="rounded-xl border border-black/15 px-3 py-3 font-bold hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/10" href={href}>{label}</a>
+        ))}
+      </nav>
+    </div>
+  </Container>
+</PageLayout>

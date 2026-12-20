@@ -1,0 +1,22 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import { formatToman } from "@lib/jalali";
+import { getDirectPayment } from "@lib/server/direct-payments";
+
+const code = Astro.url.searchParams.get("code") ?? "";
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex");
+const payment = await getDirectPayment(code).catch(() => null);
+if (payment?.status !== "paid") return Astro.redirect("/pay/fail", 302);
+---
+<PageLayout title="پرداخت موفق" description="نتیجه پرداخت آنلاین">
+  <Container>
+    <div class="animate mx-auto max-w-lg space-y-5 rounded-2xl border border-emerald-500/30 p-6 text-center">
+      <h1 class="text-2xl font-black text-emerald-700 dark:text-emerald-300">پرداخت موفق بود ✅</h1>
+      <p>مبلغ پرداخت‌شده: <b>{formatToman(payment.amount_toman)} تومان</b></p>
+      <p>کد پیگیری: <bdi>{payment.zibal_ref_number || payment.id}</bdi></p>
+      <a class="inline-block underline" href="/pay">بازگشت به صفحه پرداخت</a>
+    </div>
+  </Container>
+</PageLayout>

@@ -9,4 +9,8 @@ services:
     image: smn-blog:latest
     ports:
       - "8080:80"
+    # Runtime secrets for the booking system (PocketBase, Zibal, Google, admin).
+    # Copy .env.example -> .env.runtime on the server and fill the values.
+    env_file:
+      - .env.runtime
     restart: unless-stopped

@@ -1,0 +1,133 @@
+---
+import { formatNumber } from "@lib/utils";
+
+type Props = {
+  durationMin: number;
+};
+
+const { durationMin } = Astro.props;
+
+const weekdays = ["ش", "ی", "د", "س", "چ", "پ", "ج"];
+const skeletonCells = Array.from({ length: 35 });
+---
+
+<div class="space-y-5">
+  <p class="text-sm leading-6 text-black/40 dark:text-white/40">
+    روزهایی که وقت خالی دارن پررنگ نمایش داده میشن. مدت هر جلسه {formatNumber(durationMin)} دقیقه‌ست.
+  </p>
+
+  <!-- loading skeleton: mirrors the calendar card below, so nothing shifts when
+       the real calendar replaces it -->
+  <div
+    data-cal-loading
+    class="mx-auto w-full max-w-[22rem] space-y-3 rounded-2xl border border-black/15 p-4 dark:border-white/20"
+  >
+    <div class="flex items-center justify-between border-b border-black/10 pb-3 dark:border-white/10">
+      <div class="size-8 animate-pulse rounded-lg bg-black/5 dark:bg-white/5"></div>
+      <div class="h-4 w-28 animate-pulse rounded bg-black/5 dark:bg-white/5"></div>
+      <div class="size-8 animate-pulse rounded-lg bg-black/5 dark:bg-white/5"></div>
+    </div>
+
+    <div class="grid grid-cols-7 gap-1">
+      {weekdays.map(() => (
+        <div class="mx-auto size-3 animate-pulse rounded bg-black/5 dark:bg-white/5"></div>
+      ))}
+    </div>
+
+    <div class="grid grid-cols-7 gap-1">
+      {skeletonCells.map(() => (
+        <div class="aspect-square animate-pulse rounded-lg bg-black/5 dark:bg-white/5"></div>
+      ))}
+    </div>
+
+    <span class="sr-only" role="status">در حال دریافت زمان‌های خالی…</span>
+  </div>
+
+  <!-- availability fetch error -->
+  <div data-cal-error hidden class="space-y-4 rounded-2xl border border-red-200 bg-red-50/80 p-5 text-sm leading-7 text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200">
+    <p>دریافت زمان‌های خالی ممکن نشد.</p>
+    <button
+      type="button"
+      data-cal-retry
+      class="rounded-md border border-red-300/70 px-4 py-2 text-sm font-semibold transition-colors hover:bg-red-100/80 dark:border-red-900/60 dark:hover:bg-red-950/40"
+    >
+      تلاش دوباره
+    </button>
+  </div>
+
+  <!-- no slots at all -->
+  <div data-cal-empty hidden class="rounded-xl border border-sky-300/70 bg-sky-50/80 px-4 py-3 text-sm leading-7 text-sky-900 dark:border-sky-500/35 dark:bg-sky-500/12 dark:text-sky-100">
+    فعلا وقت خالی برای رزرو وجود نداره. لطفا چند روز دیگه دوباره سر بزنین 🙏
+    <br />
+    اگه عجله دارین، توی تلگرام پیام بدین:
+    <a href="https://t.me/ashkanrmk" dir="ltr" class="font-bold underline underline-offset-2">t.me/ashkanrmk</a>
+  </div>
+
+  <!-- calendar + the selected day's hours: side by side at sm and up (the
+       calendar glides rightwards as the hours column opens), stacked below -->
+  <div data-when-layout class="booking-when">
+    <!-- the calendar itself -->
+    <div
+      data-cal-body
+      hidden
+      class="w-full max-w-[22rem] space-y-3 rounded-2xl border border-black/15 p-4 dark:border-white/20 sm:w-[22rem] sm:shrink-0"
+    >
+      <div class="flex items-center justify-between border-b border-black/10 pb-3 dark:border-white/10">
+        <button
+          type="button"
+          data-cal-prev
+          aria-label="ماه قبل"
+          class="grid size-8 place-items-center rounded-lg text-black/60 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-25 dark:text-white/60 dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 6 15 12 9 18"></polyline>
+          </svg>
+        </button>
+        <div data-cal-title class="font-bold text-black dark:text-white" aria-live="polite"></div>
+        <button
+          type="button"
+          data-cal-next
+          aria-label="ماه بعد"
+          class="grid size-8 place-items-center rounded-lg text-black/60 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-25 dark:text-white/60 dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+        >
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 6 9 12 15 18"></polyline>
+          </svg>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-7 gap-1 text-center text-xs text-black/40 dark:text-white/40">
+        {weekdays.map((day) => (
+          <div aria-hidden="true">{day}</div>
+        ))}
+      </div>
+
+      <div data-cal-grid role="grid" class="grid grid-cols-7 gap-1"></div>
+
+      <p data-cal-month-empty hidden class="text-sm text-black/40 dark:text-white/40">
+        توی این ماه وقت خالی نیست؛ ماه‌های دیگه رو ببینین.
+      </p>
+    </div>
+
+    <!-- slots of the selected day. No `hidden` attribute: visibility is owned by
+         the wrapper's .has-slots class, because display: none can't be animated. -->
+    <div data-slot-area aria-hidden="true" inert>
+      <div data-slot-panel class="w-full space-y-3 sm:w-40">
+        <div data-slot-heading class="text-sm font-bold text-black dark:text-white" aria-live="polite"></div>
+        <p class="text-xs text-black/40 dark:text-white/40">همه ساعت‌ها به وقت تهرانه.</p>
+        <div data-slot-list class="grid grid-cols-3 gap-2 sm:grid-cols-1"></div>
+      </div>
+    </div>
+  </div>
+
+  <p data-time-error hidden class="text-sm text-red-600 dark:text-red-400" aria-live="polite"></p>
+
+  <button
+    type="button"
+    data-time-continue
+    disabled
+    class="w-full rounded-lg border border-black/15 px-4 py-3 text-sm font-bold text-black transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-40 dark:border-white/20 dark:text-white dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+  >
+    ادامه و تکمیل اطلاعات
+  </button>
+</div>

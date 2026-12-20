@@ -1,0 +1,91 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import { parseDirectPaymentAmount } from "@lib/direct-payment";
+
+const amount = parseDirectPaymentAmount(Astro.url.searchParams.get("preset_amount"));
+const description = Astro.url.searchParams.get("preset_description")?.slice(0, 255) ?? "";
+const inputClass = "w-full rounded-lg border border-black/20 bg-transparent px-3 py-2 text-black dark:border-white/25 dark:text-white";
+---
+<PageLayout title="صفحه شخصی پرداخت مستقیم هپی دولوپر" description="پرداخت آنلاین به اشکان رحمانی">
+  <Container>
+    <div class="animate mx-auto max-w-lg space-y-6">
+      <h1 class="text-2xl font-black text-black dark:text-white">پرداخت آنلاین 💳</h1>
+      <form data-direct-pay method="post" class="space-y-5 rounded-2xl border border-black/15 p-5 dark:border-white/20 sm:p-7">
+        <label class="block space-y-2">
+          <span class="text-sm font-bold">مبلغ (تومان)</span>
+          <input class={inputClass} name="amount_toman" dir="ltr" inputmode="numeric" required
+            placeholder="1,000" value={amount ? new Intl.NumberFormat("fa-IR").format(amount) : ""} />
+          <small class="block">از ۱٬۰۰۰ تا ۱۰۰٬۰۰۰٬۰۰۰ تومان</small>
+        </label>
+        <label class="block space-y-2">
+          <span class="text-sm font-bold">توضیحات (اختیاری)</span>
+          <textarea class={inputClass} name="description" rows="3" maxlength="255">{description}</textarea>
+        </label>
+        <label class="block space-y-2">
+          <span class="text-sm font-bold">شماره موبایل (اختیاری)</span>
+          <input class={inputClass} name="phone" dir="ltr" type="tel" autocomplete="tel" placeholder="09123456789" maxlength="25" />
+        </label>
+        <p data-pay-message role="alert" hidden class="text-sm text-red-700 dark:text-red-300"></p>
+        <button type="submit" disabled class="w-full rounded-lg bg-black px-4 py-3 font-bold text-white disabled:opacity-60 dark:bg-white dark:text-black">پرداخت</button>
+      </form>
+    </div>
+  </Container>
+</PageLayout>
+<script>
+  import { normalizeDigits, normalizeIranianMobile, parseDirectPaymentAmount } from "@lib/direct-payment";
+
+  function bindPayment() {
+    const form = document.querySelector<HTMLFormElement>("form[data-direct-pay]");
+    if (!form || form.dataset.bound) return;
+    form.dataset.bound = "true";
+    const amountField = form.querySelector<HTMLInputElement>('[name="amount_toman"]')!;
+    const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const message = form.querySelector<HTMLElement>("[data-pay-message]")!;
+    function show(text: string) { message.textContent = text; message.hidden = !text; }
+    function reset() { submit.disabled = false; submit.textContent = "پرداخت"; }
+    reset();
+
+    amountField.addEventListener("blur", () => {
+      const raw = normalizeDigits(amountField.value).replace(/[,٬]/g, "");
+      if (/^\d{1,9}$/.test(raw)) amountField.value = new Intl.NumberFormat("fa-IR").format(Number(raw));
+    });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (submit.disabled) return;
+      const fields = new FormData(form);
+      const amount = parseDirectPaymentAmount(fields.get("amount_toman"));
+      const phone = normalizeIranianMobile(fields.get("phone"));
+      if (amount === null) return show("مبلغ باید بین ۱٬۰۰۰ تا ۱۰۰٬۰۰۰٬۰۰۰ تومان باشد.");
+      if (phone === null) return show("شماره موبایل معتبر نیست.");
+      show("");
+      submit.disabled = true;
+      submit.textContent = "در حال اتصال به درگاه…";
+      try {
+        const response = await fetch("/api/pay/create", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ amount_toman: amount, phone, description: fields.get("description") }),
+        });
+        const result = await response.json();
+        if (!response.ok || typeof result.paymentUrl !== "string") {
+          throw new Error(typeof result.message === "string" ? result.message : "اتصال به درگاه ممکن نشد.");
+        }
+        const target = new URL(result.paymentUrl, location.origin);
+        const live = target.origin === "https://gateway.zibal.ir" && /^\/start\/\d+$/.test(target.pathname);
+        const mock = target.origin === location.origin && target.pathname === "/pay/mock-gateway";
+        if (!live && !mock) throw new Error("آدرس درگاه معتبر نیست.");
+        location.assign(target.href);
+      } catch (error) {
+        reset();
+        show(error instanceof Error && !(error instanceof TypeError) ? error.message : "ارتباط برقرار نشد. دوباره امتحان کنید.");
+      }
+    });
+  }
+  window.addEventListener("pageshow", event => {
+    if (!event.persisted) return;
+    const submit = document.querySelector<HTMLButtonElement>("[data-direct-pay] button[type=submit]");
+    if (submit) { submit.disabled = false; submit.textContent = "پرداخت"; }
+  });
+  document.addEventListener("astro:page-load", bindPayment);
+  bindPayment();
+</script>

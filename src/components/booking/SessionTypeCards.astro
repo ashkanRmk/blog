@@ -1,0 +1,61 @@
+---
+import ArrowCard from "@components/ArrowCard.astro";
+import { formatToman } from "@lib/jalali";
+import { formatNumber } from "@lib/utils";
+import type { BookingConfig } from "@lib/server/booking-types";
+
+type Props = {
+  config: BookingConfig;
+};
+
+const { config } = Astro.props;
+const durationLabel = `${formatNumber(config.session_duration_min)} دقیقه`;
+
+const cards = [
+  {
+    key: "single",
+    title: "جلسه مشاوره",
+    badge: null,
+    description: "یک جلسه آنلاین؛ مناسب مشاوره مسیر شغلی، رزومه یا تصمیم‌های فنی.",
+    price: `${formatToman(config.price_single_toman)} تومان`,
+  },
+  {
+    key: "immediate",
+    title: "جلسه مشاوره فوری",
+    badge: null,
+    description: "اگه عجله دارین! جلسه معمولا ظرف ۴۸ ساعت آینده برگزار میشه.",
+    price: `${formatToman(config.price_immediate_toman)} تومان`,
+  },
+] as const;
+---
+
+<div role="radiogroup" aria-label="نوع جلسه" class="flex flex-col gap-3">
+  {cards.map((card) => (
+    <ArrowCard
+      as="button"
+      wrap
+      entry={{ data: { title: card.title, description: card.description } }}
+      role="radio"
+      aria-checked="false"
+      data-type-card
+      data-type-key={card.key}
+    >
+      <span
+        slot="title-badge"
+        class="rounded-full border border-black/15 px-2 py-0.5 text-xs font-normal text-black/60 dark:border-white/20 dark:text-white/70"
+      >
+        {durationLabel}
+      </span>
+
+      {card.badge && (
+        <span class="mt-1.5 w-fit rounded-full border border-black/15 px-2 py-0.5 text-xs text-black/60 dark:border-white/20 dark:text-white/70">
+          {card.badge}
+        </span>
+      )}
+
+      <span slot="aside" class="ms-3 shrink-0 self-center text-sm font-bold text-black dark:text-white">
+        {card.price}
+      </span>
+    </ArrowCard>
+  ))}
+</div>

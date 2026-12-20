@@ -1,0 +1,5 @@
+---
+import { directPaymentPresetUrl } from "@lib/direct-payment";
+const target = directPaymentPresetUrl(Astro.url, Astro.params.preset ?? "");
+return Astro.redirect(target.pathname + target.search, 302);
+---

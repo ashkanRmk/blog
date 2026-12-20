@@ -1,0 +1,330 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import ArrowCard from "@components/ArrowCard.astro";
+import MdxNotice from "@components/MdxNotice.astro";
+import BookingIcon from "@components/booking/BookingIcon.astro";
+import { formatJalaliDate, formatTehranTime, formatToman } from "@lib/jalali";
+import { formatNumber } from "@lib/utils";
+import type { BookingRecord, BookingSlotRecord } from "@lib/server/booking-types";
+import { listBookingSlots } from "@lib/server/bookings";
+import { pbGetOne } from "@lib/server/pocketbase";
+import { loadBookingConfig } from "@lib/server/slots";
+
+Astro.response.headers.set("cache-control", "no-store");
+
+const orderParam = Astro.url.searchParams.get("order")?.trim() ?? "";
+// PocketBase record ids are short alphanumerics; anything else never reaches a filter.
+const orderId = /^[a-z0-9]{10,32}$/i.test(orderParam) ? orderParam : "";
+
+let booking: BookingRecord | null = null;
+let slots: BookingSlotRecord[] = [];
+
+if (orderId) {
+  try {
+    booking = await pbGetOne<BookingRecord>("bookings", orderId);
+    slots = (await listBookingSlots(orderId)).filter((slot) => slot.state === "booked" || slot.state === "conflict");
+  } catch (error) {
+    console.error("Result page could not load booking:", error);
+    booking = null;
+  }
+}
+
+const isPaid = booking?.status === "paid";
+const isPending = booking?.status === "pending";
+const isFailed = booking !== null && !isPaid && !isPending;
+
+const retryHref = booking?.type === "b2b" ? "/b2b/book" : "/consult/book";
+const pageTitle = isPaid ? "رزرو موفق" : isFailed ? "پرداخت ناموفق" : "وضعیت رزرو";
+
+const isB2b = booking?.type === "b2b";
+const clientName = (isB2b ? booking?.company_name : booking?.full_name) ?? "";
+const nameLabel = isB2b ? "نام شرکت" : "نام و نام خانوادگی";
+
+const firstSlot = slots[0] ? new Date(slots[0].start_utc) : null;
+const meetLink = slots.find((slot) => slot.meet_link)?.meet_link ?? "";
+
+// Prefer the length actually reserved; fall back to the configured length for
+// bookings that have no slot yet (جلسه فوری).
+let durationMin: number | null = null;
+if (slots[0]) {
+  const start = Date.parse(slots[0].start_utc);
+  const end = Date.parse(slots[0].end_utc);
+  if (Number.isFinite(start) && Number.isFinite(end) && end > start) {
+    durationMin = Math.round((end - start) / 60_000);
+  }
+}
+if (durationMin === null && booking) {
+  try {
+    durationMin = (await loadBookingConfig()).session_duration_min;
+  } catch (error) {
+    console.error("Result page could not load session duration:", error);
+  }
+}
+
+const cellLabel = "whitespace-nowrap px-4 py-3 align-top text-black/50 dark:text-white/50";
+// The label sits next to its icon; in RTL the icon lands at the start (right).
+const labelRow = "flex items-center gap-2";
+const cellValue = "px-4 py-3 align-top font-bold text-black dark:text-white";
+const rowBorder = "border-b border-black/10 dark:border-white/10";
+---
+
+<PageLayout title={pageTitle} description="نتیجه رزرو جلسه مشاوره">
+  <Container>
+    <div class="animate space-y-8">
+      {!booking && (
+        <div class="space-y-6">
+          <h1 class="text-2xl font-black text-black dark:text-white">وضعیت رزرو مشخص نیست</h1>
+          <div class="rounded-2xl border border-black/15 p-5 text-sm leading-7 dark:border-white/20">
+            اطلاعات این رزرو پیدا نشد. اگه مبلغی از حسابتون کم شده و رزرو ثبت نشده، توی تلگرام پیام بدین:
+            <a href="https://t.me/ashkanrmk" dir="ltr" class="font-bold text-black underline underline-offset-2 dark:text-white">t.me/ashkanrmk</a>
+          </div>
+        </div>
+      )}
+
+      {booking && isPaid && (
+        <div class="space-y-6" data-booking-success>
+          <div class="space-y-2">
+            <h1 class="text-2xl font-black text-black dark:text-white">رزروت ثبت شد 🎉</h1>
+            <p class="text-sm leading-7">{booking.amount_toman === 0 ? "جلسه بدون پرداخت رزرو شد." : "پرداخت با موفقیت انجام شد."}</p>
+          </div>
+
+          <div class="overflow-hidden rounded-2xl border border-black/15 dark:border-white/20">
+            <table class="w-full border-collapse text-sm">
+              <thead>
+                <tr class={rowBorder}>
+                  <th scope="colgroup" colspan="2" class="bg-black/[0.03] px-4 py-4 text-right dark:bg-white/[0.04]">
+                    <div class="flex items-center gap-3 text-black dark:text-white">
+                      <span class="grid size-9 shrink-0 place-items-center rounded-full bg-black/[0.06] dark:bg-white/10">
+                        <BookingIcon name="calendar-clock" class="size-5" />
+                      </span>
+                      <span class="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-2">
+                        <span class="text-xs font-bold text-black/50 dark:text-white/50">تاریخ و ساعت جلسه</span>
+                        <span class="text-base font-black">
+                          {firstSlot ? `${formatJalaliDate(firstSlot)} — ساعت ${formatTehranTime(firstSlot)}` : "از طریق تلگرام هماهنگ می‌شود"}
+                        </span>
+                      </span>
+                    </div>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class={rowBorder}>
+                  <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                    <span class={labelRow}>
+                      <BookingIcon name={isB2b ? "building" : "user"} />
+                      {nameLabel}
+                    </span>
+                  </th>
+                  <td class={cellValue}>{clientName || "—"}</td>
+                </tr>
+                <tr class={rowBorder}>
+                  <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                    <span class={labelRow}>
+                      <BookingIcon name="mail" />
+                      ایمیل
+                    </span>
+                  </th>
+                  <td class={cellValue}><span dir="ltr">{booking.email}</span></td>
+                </tr>
+                <tr class={rowBorder}>
+                  <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                    <span class={labelRow}>
+                      <BookingIcon name="send" />
+                      آیدی تلگرام
+                    </span>
+                  </th>
+                  <td class={cellValue}><span dir="ltr">{booking.telegram_id}</span></td>
+                </tr>
+                {durationMin !== null && (
+                  <tr class={rowBorder}>
+                    <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                      <span class={labelRow}>
+                        <BookingIcon name="clock" />
+                        مدت زمان جلسه
+                      </span>
+                    </th>
+                    <td class={cellValue}>{formatNumber(durationMin)} دقیقه</td>
+                  </tr>
+                )}
+                <tr class={rowBorder}>
+                  <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                    <span class={labelRow}>
+                      <BookingIcon name="banknote" />
+                      {booking.amount_toman === 0 ? "هزینه جلسه" : "مبلغ پرداخت‌شده"}
+                    </span>
+                  </th>
+                  <td class={cellValue}>{formatToman(booking.amount_toman)} تومان</td>
+                </tr>
+                <tr class={rowBorder}>
+                  <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                    <span class={labelRow}>
+                      <BookingIcon name="hash" />
+                      شماره پیگیری
+                    </span>
+                  </th>
+                  <td class={cellValue}><span dir="ltr" class="font-mono text-xs">{booking.zibal_ref_number || booking.id}</span></td>
+                </tr>
+                {meetLink && (
+                  <tr class={rowBorder}>
+                    <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                      <span class={labelRow}>
+                        <BookingIcon name="video" />
+                        لینک جلسه
+                      </span>
+                    </th>
+                    <td class="px-4 py-3 align-top">
+                      <div class="flex flex-wrap items-center gap-2">
+                        <a
+                          href={meetLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          dir="ltr"
+                          class="break-all font-bold text-black underline underline-offset-2 dark:text-white"
+                        >
+                          {meetLink}
+                        </a>
+                        <button
+                          type="button"
+                          data-copy-meet
+                          data-meet-link={meetLink}
+                          class="shrink-0 rounded-md border border-black/15 px-2.5 py-1 text-xs font-semibold text-black transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 dark:border-white/20 dark:text-white dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+                        >
+                          کپی لینک
+                        </button>
+                        <span data-copy-status role="status" class="invisible text-xs font-bold text-emerald-700 dark:text-emerald-300">کپی شد ✓</span>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                <tr>
+                  <th scope="row" class={`${cellLabel} text-right font-normal`}>
+                    <span class={labelRow}>
+                      <BookingIcon name="message" />
+                      موضوع جلسه
+                    </span>
+                  </th>
+                  <td class="px-4 py-3 align-top leading-7 text-black dark:text-white">{booking.description}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          {booking.type === "immediate" && firstSlot === null ? (
+            <MdxNotice type="info" title="هماهنگی زمان جلسه">
+              برای هماهنگی روز و ساعت جلسه، ظرف حدود ۲ روز کاری توی تلگرام ({booking.telegram_id}) بهتون پیام میدم.
+            </MdxNotice>
+          ) : (
+            <MdxNotice type="info">
+              دعوت‌نامه Google Calendar به‌همراه لینک Google Meet به ایمیلتون ارسال می‌شود. اگه توی اینباکس نبود، پوشه اسپم رو هم چک کنین.
+            </MdxNotice>
+          )}
+
+          <p class="text-sm leading-7">
+            در صورت نیاز به هماهنگی بیشتر با من در تلگرام در ارتباط باشین:
+            <a href="https://t.me/ashkanrmk" dir="ltr" class="font-bold text-black underline underline-offset-2 dark:text-white">t.me/ashkanrmk</a>
+          </p>
+        </div>
+      )}
+
+      {booking && isPending && (
+        <div class="space-y-6">
+          <h1 class="text-2xl font-black text-black dark:text-white">وضعیت پرداخت هنوز مشخص نیست ⏳</h1>
+          <div class="rounded-2xl border border-black/15 p-5 text-sm leading-7 dark:border-white/20">
+            نتیجه پرداخت این رزرو هنوز به دست ما نرسیده. اگه پرداخت رو انجام دادین، چند دقیقه دیگه همین صفحه رو رفرش کنین. اگه مبلغ کم شده و رزرو ثبت نشده، توی تلگرام پیام بدین:
+            <a href="https://t.me/ashkanrmk" dir="ltr" class="font-bold text-black underline underline-offset-2 dark:text-white">t.me/ashkanrmk</a>
+          </div>
+        </div>
+      )}
+
+      {booking && isFailed && (
+        <div class="space-y-6">
+          <div class="space-y-2">
+            <h1 class="text-2xl font-black text-black dark:text-white">پرداخت ناموفق بود ❌</h1>
+            <p class="text-sm leading-7">
+              مبلغی از حساب شما کم نشده؛ اگر کم شده باشه، طی ۷۲ ساعت به حسابتون برمی‌گرده.
+            </p>
+          </div>
+
+          <ArrowCard
+            entry={{
+              href: retryHref,
+              data: {
+                title: "🔁 تلاش دوباره",
+                description: "از اینجا دوباره زمان جلسه رو رزرو کنین.",
+              },
+            }}
+          />
+
+          <p class="text-sm leading-7">
+            در صورت نیاز به هماهنگی بیشتر با من در تلگرام در ارتباط باشین:
+            <a href="https://t.me/ashkanrmk" dir="ltr" class="font-bold text-black underline underline-offset-2 dark:text-white">t.me/ashkanrmk</a>
+          </p>
+        </div>
+      )}
+    </div>
+  </Container>
+</PageLayout>
+
+<script>
+  import confetti from "canvas-confetti";
+
+  function celebrate() {
+    const shoot = (particleCount: number, spread: number, startVelocity: number, originY: number) => {
+      confetti({
+        particleCount,
+        spread,
+        startVelocity,
+        origin: { x: 0.5, y: originY },
+      });
+    };
+
+    shoot(90, 70, 45, 0.7);
+    window.setTimeout(() => shoot(50, 100, 35, 0.75), 250);
+    window.setTimeout(() => shoot(40, 120, 30, 0.8), 500);
+  }
+
+  function initResultPage() {
+    const root = document.querySelector<HTMLElement>("[data-booking-success]");
+    if (!root || root.dataset.bound === "true") {
+      return;
+    }
+    root.dataset.bound = "true";
+
+    celebrate();
+
+    const copyButton = root.querySelector<HTMLButtonElement>("[data-copy-meet]");
+    const status = root.querySelector<HTMLElement>("[data-copy-status]");
+    if (!copyButton) {
+      return;
+    }
+
+    let resetTimer: number | undefined;
+    copyButton.addEventListener("click", async () => {
+      const link = copyButton.dataset.meetLink ?? "";
+      if (!link) return;
+
+      try {
+        await navigator.clipboard.writeText(link);
+      } catch {
+        // Clipboard API needs a secure context; fall back to a temporary selection.
+        const field = document.createElement("textarea");
+        field.value = link;
+        field.setAttribute("readonly", "");
+        field.style.position = "fixed";
+        field.style.opacity = "0";
+        document.body.append(field);
+        field.select();
+        document.execCommand("copy");
+        field.remove();
+      }
+
+      status?.classList.remove("invisible");
+      window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => status?.classList.add("invisible"), 2500);
+    });
+  }
+
+  document.addEventListener("astro:page-load", initResultPage);
+  initResultPage();
+</script>

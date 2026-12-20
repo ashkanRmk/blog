@@ -1,0 +1,19 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import { validCode } from "@lib/server/direct-payments";
+
+const code = Astro.url.searchParams.get("code") ?? "";
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex");
+---
+<PageLayout title="پرداخت تأیید نشد" description="نتیجه پرداخت آنلاین">
+  <Container>
+    <div class="animate mx-auto max-w-lg space-y-5 rounded-2xl border border-red-500/30 p-6 text-center">
+      <h1 class="text-2xl font-black text-red-700 dark:text-red-300">پرداخت تأیید نشد</h1>
+      <p>اگر مبلغ از حسابتان کم شده، قبل از پرداخت دوباره با پشتیبانی تماس بگیرید.</p>
+      {validCode(code) && <p>شناسه درخواست: <bdi>{code}</bdi></p>}
+      <a href="/pay" class="inline-block underline">بازگشت به صفحه پرداخت</a>
+    </div>
+  </Container>
+</PageLayout>

@@ -1,0 +1,727 @@
+---
+import MdxNotice from "@components/MdxNotice.astro";
+import type { BookingConfig } from "@lib/server/booking-types";
+import BookingFormFields from "./BookingFormFields.astro";
+import SessionTypeCards from "./SessionTypeCards.astro";
+import ShamsiCalendar from "./ShamsiCalendar.astro";
+
+type Props = {
+  mode: "consult" | "b2b" | "free";
+  config: BookingConfig;
+};
+
+const { mode, config } = Astro.props;
+const isFree = mode === "free";
+const startsWithTime = mode !== "consult";
+
+const clientConfig = {
+  mode,
+  durationMin: config.session_duration_min,
+  prices: {
+    single: isFree ? 0 : config.price_single_toman,
+    immediate: config.price_immediate_toman,
+    b2b: config.price_b2b_toman,
+  },
+};
+
+const stepTimeTitle = startsWithTime ? "۱. روز و ساعت جلسه رو انتخاب کنین" : "۲. روز و ساعت جلسه رو انتخاب کنین";
+const stepFormTitle = isFree ? "۲. اطلاعات جلسه" : startsWithTime ? "۲. اطلاعات تماس و پرداخت" : "۳. اطلاعات تماس و پرداخت";
+---
+
+<div data-booking-root data-mode={mode} class="space-y-10">
+  <script is:inline type="application/json" data-booking-config set:html={JSON.stringify(clientConfig).replace(/</g, "\\u003c")} />
+
+  {!startsWithTime && (
+    <section data-step="type" class="scroll-mt-24 space-y-4">
+      <h2 class="font-black text-black dark:text-white">۱. نوع جلسه رو انتخاب کنین</h2>
+      <SessionTypeCards config={config} />
+    </section>
+  )}
+
+  <section data-step="time" hidden={!startsWithTime} class="scroll-mt-24 space-y-4">
+    <h2 class="font-black text-black dark:text-white">{stepTimeTitle}</h2>
+    <ShamsiCalendar durationMin={config.session_duration_min} />
+  </section>
+
+  {!startsWithTime && (
+    <section data-step="immediate-info" hidden class="scroll-mt-24 space-y-4">
+      <h2 class="font-black text-black dark:text-white">۲. هماهنگی زمان جلسه</h2>
+      <MdxNotice type="info">
+        برای جلسه فوری نیازی به انتخاب تقویم نیست. بعد از پرداخت، ظرف حدود ۲ روز کاری از طریق تلگرام باهاتون
+        هماهنگ می‌کنم و روز و ساعت دقیق جلسه رو تنظیم می‌کنیم.
+      </MdxNotice>
+    </section>
+  )}
+
+  <section data-step="form" hidden class="scroll-mt-24 space-y-4">
+    <h2 class="font-black text-black dark:text-white">{stepFormTitle}</h2>
+    <BookingFormFields mode={mode} />
+  </section>
+</div>
+
+<script>
+  import {
+    CHIP_IDLE,
+    CHIP_SELECTED,
+    DAY_AVAILABLE,
+    DAY_MUTED,
+    DAY_SELECTED,
+    DAY_TODAY_TINT,
+    monthAnchor,
+    monthKey,
+    todayCaption,
+  } from "@lib/calendar-ui";
+  import {
+    formatJalaliDate,
+    formatJalaliMonthTitle,
+    formatTehranTime,
+    formatToman,
+    jalaliDayKey,
+    jalaliParts,
+    weekdayIndexTehran,
+  } from "@lib/jalali";
+  import { formatNumber } from "@lib/utils";
+
+  type TypeKey = "single" | "immediate" | "b2b";
+
+  type ClientConfig = {
+    mode: "consult" | "b2b" | "free";
+    durationMin: number;
+    prices: Record<TypeKey, number>;
+  };
+
+  const DAY_MS = 86_400_000;
+  const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  // A ring rather than a border override: ArrowCard already sets a border colour,
+  // and two same-specificity border utilities would fight over stylesheet order.
+  const TYPE_CARD_SELECTED = ["ring-2", "ring-black/60", "dark:ring-white/60", "bg-black/5", "dark:bg-white/5"];
+
+  function init() {
+    const rootCandidate = document.querySelector<HTMLElement>("[data-booking-root]");
+    if (!rootCandidate || rootCandidate.dataset.bound === "true") {
+      return;
+    }
+    const root = rootCandidate;
+    root.dataset.bound = "true";
+
+    const configText = root.querySelector("[data-booking-config]")?.textContent ?? "{}";
+    const config = JSON.parse(configText) as ClientConfig;
+
+    const q = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector);
+
+    const stepTime = q<HTMLElement>('[data-step="time"]');
+    const stepImmediate = q<HTMLElement>('[data-step="immediate-info"]');
+    const stepForm = q<HTMLElement>('[data-step="form"]');
+
+    const calLoading = q<HTMLElement>("[data-cal-loading]");
+    const calError = q<HTMLElement>("[data-cal-error]");
+    const calEmpty = q<HTMLElement>("[data-cal-empty]");
+    const calBody = q<HTMLElement>("[data-cal-body]");
+    const calTitle = q<HTMLElement>("[data-cal-title]");
+    const calGrid = q<HTMLElement>("[data-cal-grid]");
+    const calPrev = q<HTMLButtonElement>("[data-cal-prev]");
+    const calNext = q<HTMLButtonElement>("[data-cal-next]");
+    const calMonthEmpty = q<HTMLElement>("[data-cal-month-empty]");
+
+    const whenLayout = q<HTMLElement>("[data-when-layout]");
+    const slotArea = q<HTMLElement>("[data-slot-area]");
+    const slotPanel = q<HTMLElement>("[data-slot-panel]");
+    const slotHeading = q<HTMLElement>("[data-slot-heading]");
+    const slotList = q<HTMLElement>("[data-slot-list]");
+
+    const timeError = q<HTMLElement>("[data-time-error]");
+    const timeContinue = q<HTMLButtonElement>("[data-time-continue]");
+
+    const form = q<HTMLFormElement>("[data-booking-form]");
+    const submitButton = q<HTMLButtonElement>("[data-submit]");
+    const formMessage = q<HTMLElement>("[data-form-message]");
+    const summaryWhenRow = q<HTMLElement>("[data-summary-when-row]");
+    const summaryWhen = q<HTMLElement>("[data-summary-when]");
+    const summaryTotal = q<HTMLElement>("[data-summary-total]");
+
+    if (!stepTime || !stepForm || !calGrid || !form || !submitButton) {
+      return;
+    }
+
+    const todayKey = jalaliDayKey(new Date());
+
+    const state = {
+      typeKey: (config.mode === "b2b" ? "b2b" : config.mode === "free" ? "single" : null) as TypeKey | null,
+      loaded: false,
+      fetching: false,
+      slotsByDay: new Map<string, Date[]>(),
+      months: [] as Date[],
+      monthIndex: 0,
+      selectedDayKey: null as string | null,
+      selectedSlot: null as Date | null,
+      submitting: false,
+    };
+
+    const show = (element: HTMLElement | null, visible: boolean) => {
+      if (element) {
+        element.hidden = !visible;
+      }
+    };
+
+    // Reveal with a short fade/rise so steps and the calendar don't pop in.
+    // Driven by a CSS keyframe (see global.css) rather than a JS-timed
+    // transition: requestAnimationFrame never fires in a background tab, which
+    // would otherwise leave the element stuck at opacity 0.
+    const reveal = (element: HTMLElement | null) => {
+      if (!element) return;
+
+      element.hidden = false;
+      element.classList.remove("booking-fade-in");
+      // Force a reflow so re-revealing the same element replays the animation.
+      void element.offsetWidth;
+      element.classList.add("booking-fade-in");
+    };
+
+    const scrollTo = (element: HTMLElement | null) => {
+      element?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+
+    function selectionValid(): boolean {
+      return state.typeKey === "immediate" ? true : state.selectedSlot !== null;
+    }
+
+    function currentPrice(): number {
+      return config.prices[state.typeKey ?? "single"] ?? 0;
+    }
+
+    function setTimeError(message: string | null) {
+      if (!timeError) return;
+      timeError.textContent = message ?? "";
+      timeError.hidden = !message;
+    }
+
+    // --- calendar rendering -------------------------------------------------
+
+    function buildCalendar(slots: Date[]) {
+      state.slotsByDay = new Map();
+      for (const slot of slots) {
+        const key = jalaliDayKey(slot);
+        const existing = state.slotsByDay.get(key);
+        if (existing) {
+          existing.push(slot);
+        } else {
+          state.slotsByDay.set(key, [slot]);
+        }
+      }
+
+      state.months = [];
+      if (slots.length > 0) {
+        const lastMonth = monthKey(slots[slots.length - 1]);
+        let anchor = monthAnchor(new Date());
+        // Guard against runaway loops on bad data: at most 24 months.
+        for (let i = 0; i < 24; i++) {
+          state.months.push(anchor);
+          if (monthKey(anchor) === lastMonth) break;
+          anchor = monthAnchor(new Date(anchor.getTime() + 32 * DAY_MS));
+        }
+      }
+
+      // Open the calendar on the first month that actually has availability.
+      const slotMonths = new Set(slots.map((slot) => monthKey(slot)));
+      state.monthIndex = Math.max(
+        state.months.findIndex((anchor) => slotMonths.has(monthKey(anchor))),
+        0
+      );
+    }
+
+    function renderMonth() {
+      if (!calGrid || state.months.length === 0) return;
+
+      const anchor = state.months[state.monthIndex];
+      const currentMonth = monthKey(anchor);
+
+      if (calTitle) calTitle.textContent = formatJalaliMonthTitle(anchor);
+      if (calPrev) calPrev.disabled = state.monthIndex === 0;
+      if (calNext) calNext.disabled = state.monthIndex >= state.months.length - 1;
+
+      calGrid.innerHTML = "";
+
+      const lead = weekdayIndexTehran(anchor);
+      for (let i = 0; i < lead; i++) {
+        calGrid.append(document.createElement("div"));
+      }
+
+      let day = anchor;
+      let monthHasSlots = false;
+
+      while (monthKey(day) === currentMonth) {
+        const key = jalaliDayKey(day);
+        const dayNumber = formatNumber(jalaliParts(day).jd);
+        const available = state.slotsByDay.has(key);
+        const isToday = key === todayKey;
+
+        if (available) {
+          monthHasSlots = true;
+          const selected = key === state.selectedDayKey;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.day = key;
+          button.setAttribute("role", "gridcell");
+          button.className = `${selected ? DAY_SELECTED : DAY_AVAILABLE}${isToday && !selected ? ` ${DAY_TODAY_TINT}` : ""}`;
+
+          const label = document.createElement("span");
+          label.textContent = dayNumber;
+          button.append(label);
+
+          if (isToday) {
+            button.append(todayCaption());
+          } else {
+            const dot = document.createElement("span");
+            dot.className = `pointer-events-none absolute bottom-1 right-1/2 size-1 translate-x-1/2 rounded-full ${
+              selected ? "bg-white/70 dark:bg-black/50" : "bg-black/40 dark:bg-white/40"
+            }`;
+            button.append(dot);
+          }
+
+          calGrid.append(button);
+        } else {
+          const cell = document.createElement("div");
+          cell.className = `${DAY_MUTED}${isToday ? ` ${DAY_TODAY_TINT}` : ""}`;
+          const label = document.createElement("span");
+          label.textContent = dayNumber;
+          cell.append(label);
+          if (isToday) {
+            cell.append(todayCaption());
+          }
+          calGrid.append(cell);
+        }
+
+        day = new Date(day.getTime() + DAY_MS);
+      }
+
+      show(calMonthEmpty, !monthHasSlots);
+    }
+
+    // The hours column stays in the layout while collapsed (width: 0) so it can
+    // animate open, so it must be taken out of the a11y tree and tab order by
+    // hand rather than relying on `hidden`.
+    let renderedDayKey: string | null = null;
+
+    function setSlotAreaOpen(open: boolean) {
+      whenLayout?.classList.toggle("has-slots", open);
+      if (slotArea) {
+        slotArea.setAttribute("aria-hidden", open ? "false" : "true");
+        slotArea.toggleAttribute("inert", !open);
+      }
+    }
+
+    function renderSlots() {
+      if (!slotArea || !slotList) return;
+
+      const slots = state.selectedDayKey ? (state.slotsByDay.get(state.selectedDayKey) ?? []) : [];
+
+      if (!state.selectedDayKey || slots.length === 0) {
+        setSlotAreaOpen(false);
+        // Nothing focusable may survive inside the collapsed column.
+        slotList.innerHTML = "";
+        renderedDayKey = null;
+        return;
+      }
+
+      // Only animate when the day actually changed: picking an hour also
+      // re-renders this list, and re-fading it on every click would be noise.
+      const dayChanged = state.selectedDayKey !== renderedDayKey;
+      renderedDayKey = state.selectedDayKey;
+
+      setSlotAreaOpen(true);
+      if (dayChanged) {
+        reveal(slotPanel);
+      }
+      if (slotHeading) {
+        slotHeading.textContent = `ساعت‌های خالی ${formatJalaliDate(slots[0])}`;
+      }
+
+      slotList.innerHTML = "";
+      slots.forEach((slot, index) => {
+        const selected = state.selectedSlot?.getTime() === slot.getTime();
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.dataset.slot = slot.toISOString();
+        chip.setAttribute("aria-pressed", selected ? "true" : "false");
+        chip.className = selected ? CHIP_SELECTED : CHIP_IDLE;
+        chip.textContent = formatTehranTime(slot);
+        if (dayChanged) {
+          // Stagger the chips in, capped so a long day doesn't crawl.
+          chip.classList.add("booking-fade-in");
+          chip.style.animationDelay = `${Math.min(index, 8) * 40}ms`;
+        }
+        slotList.append(chip);
+      });
+    }
+
+    function updateFormSummary() {
+      if (!state.typeKey) return;
+
+      const slot = state.selectedSlot;
+      show(summaryWhenRow, slot !== null);
+      if (slot && summaryWhen) {
+        summaryWhen.textContent = `${formatJalaliDate(slot)} — ${formatTehranTime(slot)}`;
+      }
+
+      if (summaryTotal) summaryTotal.textContent = `${formatToman(currentPrice())} تومان`;
+    }
+
+    function updateSelectionUI() {
+      if (timeContinue) timeContinue.disabled = !selectionValid();
+      if (stepForm && !stepForm.hidden) {
+        updateFormSummary();
+      }
+    }
+
+    // --- availability -------------------------------------------------------
+
+    async function ensureAvailability(force = false) {
+      if (state.fetching || (state.loaded && !force)) return;
+
+      state.fetching = true;
+      show(calLoading, true);
+      show(calError, false);
+      show(calEmpty, false);
+      show(calBody, false);
+
+      try {
+        const response = await fetch("/api/booking/slots", { headers: { accept: "application/json" } });
+        if (!response.ok) {
+          throw new Error(`availability request failed: ${response.status}`);
+        }
+
+        const data = (await response.json()) as { slots?: string[] };
+        const slots = (data.slots ?? [])
+          .map((value) => new Date(value))
+          .filter((date) => !Number.isNaN(date.getTime()))
+          .sort((a, b) => a.getTime() - b.getTime());
+
+        state.loaded = true;
+        buildCalendar(slots);
+
+        show(calLoading, false);
+        if (slots.length === 0) {
+          show(calEmpty, true);
+        } else {
+          reveal(calBody);
+          renderMonth();
+        }
+        renderSlots();
+        updateSelectionUI();
+      } catch (error) {
+        console.error(error);
+        show(calLoading, false);
+        show(calError, true);
+      } finally {
+        state.fetching = false;
+      }
+    }
+
+    // --- steps ---------------------------------------------------------------
+
+    function selectType(key: TypeKey) {
+      // Re-clicking the already-active card must not wipe the selection.
+      if (state.typeKey === key) {
+        return;
+      }
+
+      state.typeKey = key;
+      state.selectedSlot = null;
+      state.selectedDayKey = null;
+      setTimeError(null);
+
+      for (const card of root.querySelectorAll<HTMLElement>("[data-type-card]")) {
+        const isActive = card.dataset.typeKey === key;
+        card.setAttribute("aria-checked", isActive ? "true" : "false");
+        card.classList.remove(...TYPE_CARD_SELECTED);
+        if (isActive) {
+          card.classList.add(...TYPE_CARD_SELECTED);
+        }
+      }
+
+      if (key === "immediate") {
+        show(stepTime, false);
+        reveal(stepImmediate);
+        reveal(stepForm);
+        updateFormSummary();
+        scrollTo(stepImmediate);
+        return;
+      }
+
+      show(stepImmediate, false);
+      reveal(stepTime);
+      show(stepForm, false);
+      renderMonth();
+      renderSlots();
+      updateSelectionUI();
+      void ensureAvailability();
+      scrollTo(stepTime);
+    }
+
+    function selectDay(key: string) {
+      state.selectedDayKey = key;
+      setTimeError(null);
+      renderMonth();
+      renderSlots();
+    }
+
+    function selectSlot(iso: string) {
+      const date = new Date(iso);
+      if (Number.isNaN(date.getTime())) return;
+
+      setTimeError(null);
+      state.selectedSlot = date;
+      renderSlots();
+      updateSelectionUI();
+    }
+
+    function showFormStep() {
+      reveal(stepForm);
+      updateFormSummary();
+      scrollTo(stepForm);
+      const firstField = form?.querySelector<HTMLElement>("input, textarea");
+      firstField?.focus({ preventScroll: true });
+    }
+
+    function handleConflict(takenIso: string | undefined, message: string | undefined) {
+      if (takenIso) {
+        const taken = new Date(takenIso);
+        const time = taken.getTime();
+        if (state.selectedSlot?.getTime() === time) {
+          state.selectedSlot = null;
+        }
+
+        const key = jalaliDayKey(taken);
+        const daySlots = (state.slotsByDay.get(key) ?? []).filter((slot) => slot.getTime() !== time);
+        if (daySlots.length > 0) {
+          state.slotsByDay.set(key, daySlots);
+        } else {
+          state.slotsByDay.delete(key);
+          if (state.selectedDayKey === key) {
+            state.selectedDayKey = null;
+          }
+        }
+      }
+
+      renderMonth();
+      renderSlots();
+      updateSelectionUI();
+      setTimeError(message ?? "این زمان همین الان رزرو شد 😅 لطفا زمان دیگه‌ای انتخاب کنین.");
+      scrollTo(stepTime);
+    }
+
+    // --- form ----------------------------------------------------------------
+
+    function fieldValue(name: string): string {
+      const field = form?.elements.namedItem(name);
+      return field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field.value.trim() : "";
+    }
+
+    function setFieldError(name: string, hasError: boolean) {
+      const errorElement = form?.querySelector<HTMLElement>(`[data-error-for="${name}"]`);
+      if (errorElement) {
+        errorElement.classList.toggle("hidden", !hasError);
+      }
+
+      const field = form?.elements.namedItem(name);
+      if (field instanceof HTMLElement) {
+        if (hasError) {
+          field.setAttribute("aria-invalid", "true");
+        } else {
+          field.removeAttribute("aria-invalid");
+        }
+      }
+    }
+
+    function setFormMessage(message: string | null) {
+      if (!formMessage) return;
+      formMessage.textContent = message ?? "";
+      formMessage.hidden = !message;
+    }
+
+    async function submitBooking(event: SubmitEvent) {
+      event.preventDefault();
+      if (state.submitting || !state.typeKey || !form || !submitButton) return;
+
+      setFormMessage(null);
+
+      const fieldNames = config.mode === "b2b" ? ["company_name", "email", "telegram_id", "description"] : ["full_name", "email", "telegram_id", "description"];
+      for (const name of fieldNames) {
+        setFieldError(name, false);
+      }
+
+      const values = {
+        full_name: fieldValue("full_name"),
+        company_name: fieldValue("company_name"),
+        email: fieldValue("email"),
+        telegram_id: fieldValue("telegram_id"),
+        description: fieldValue("description"),
+      };
+
+      const invalid: string[] = [];
+      if (config.mode === "b2b") {
+        if (!values.company_name) invalid.push("company_name");
+      } else if (!values.full_name) {
+        invalid.push("full_name");
+      }
+      if (!EMAIL_PATTERN.test(values.email)) invalid.push("email");
+      // Telegram id is only checked for presence — any format is accepted.
+      if (!values.telegram_id) invalid.push("telegram_id");
+      if (!values.description) invalid.push("description");
+
+      if (invalid.length > 0) {
+        for (const name of invalid) {
+          setFieldError(name, true);
+        }
+        const firstInvalid = form.elements.namedItem(invalid[0]);
+        if (firstInvalid instanceof HTMLElement) {
+          firstInvalid.focus();
+        }
+        return;
+      }
+
+      if (!selectionValid()) {
+        setTimeError("لطفا یک زمان برای جلسه انتخاب کنین.");
+        scrollTo(stepTime);
+        return;
+      }
+
+      const payload = {
+        type: state.typeKey,
+        slots: state.typeKey === "immediate" || !state.selectedSlot ? [] : [state.selectedSlot.toISOString()],
+        full_name: values.full_name,
+        company_name: values.company_name,
+        email: values.email,
+        telegram_id: values.telegram_id,
+        description: values.description,
+      };
+
+      state.submitting = true;
+      submitButton.disabled = true;
+      const originalLabel = submitButton.textContent;
+      const isFree = config.mode === "free";
+      submitButton.textContent = isFree ? "در حال ثبت رزرو…" : "در حال اتصال به درگاه پرداخت…";
+
+      const restoreSubmit = () => {
+        state.submitting = false;
+        submitButton.disabled = false;
+        submitButton.textContent = originalLabel;
+      };
+
+      try {
+        const response = await fetch(isFree ? "/api/booking/free/create" : "/api/booking/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        let result: { paymentUrl?: string; resultUrl?: string; message?: string; takenSlot?: string } = {};
+        try {
+          result = await response.json();
+        } catch {
+          result = {};
+        }
+
+        if (response.status === 409) {
+          restoreSubmit();
+          handleConflict(result.takenSlot, result.message);
+          return;
+        }
+
+        const target = isFree && /^\/booking\/result\?order=[a-z0-9]{10,32}$/i.test(result.resultUrl ?? "")
+          ? result.resultUrl
+          : isFree ? undefined : result.paymentUrl;
+        if (!response.ok || !target) {
+          restoreSubmit();
+          setFormMessage(result.message ?? "ثبت رزرو با خطا مواجه شد. لطفا دوباره تلاش کنین.");
+          return;
+        }
+
+        if (!isFree) submitButton.textContent = "در حال انتقال به درگاه پرداخت…";
+        window.location.assign(target);
+      } catch (error) {
+        console.error(error);
+        restoreSubmit();
+        setFormMessage("ارتباط با سرور برقرار نشد. اتصال اینترنت رو بررسی کنین و دوباره تلاش کنین.");
+      }
+    }
+
+    // --- wiring ---------------------------------------------------------------
+
+    root.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+
+      const typeCard = target.closest<HTMLElement>("[data-type-card]");
+      if (typeCard?.dataset.typeKey) {
+        selectType(typeCard.dataset.typeKey as TypeKey);
+        return;
+      }
+
+      const dayButton = target.closest<HTMLElement>("[data-day]");
+      if (dayButton?.dataset.day) {
+        selectDay(dayButton.dataset.day);
+        return;
+      }
+
+      const chip = target.closest<HTMLElement>("[data-slot]");
+      if (chip?.dataset.slot) {
+        selectSlot(chip.dataset.slot);
+        return;
+      }
+
+      if (target.closest("[data-cal-prev]")) {
+        if (state.monthIndex > 0) {
+          state.monthIndex -= 1;
+          renderMonth();
+        }
+        return;
+      }
+
+      if (target.closest("[data-cal-next]")) {
+        if (state.monthIndex < state.months.length - 1) {
+          state.monthIndex += 1;
+          renderMonth();
+        }
+        return;
+      }
+
+      if (target.closest("[data-cal-retry]")) {
+        void ensureAvailability(true);
+        return;
+      }
+
+      if (target.closest("[data-time-continue]")) {
+        if (selectionValid()) {
+          showFormStep();
+        }
+      }
+    });
+
+    form.addEventListener("submit", submitBooking);
+
+    // Coming BACK from the payment gateway often restores this page from the
+    // bfcache with the submit button still in its "connecting…" state.
+    bfcacheReset = () => {
+      state.submitting = false;
+      submitButton.disabled = false;
+      submitButton.textContent = config.mode === "free" ? "رزرو بدون پرداخت" : "رزرو و پرداخت";
+    };
+
+    if (config.mode !== "consult") {
+      updateFormSummary();
+      void ensureAvailability();
+    }
+  }
+
+  let bfcacheReset: (() => void) | null = null;
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) {
+      bfcacheReset?.();
+    }
+  });
+
+  document.addEventListener("astro:page-load", init);
+  init();
+</script>

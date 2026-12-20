@@ -1,0 +1,290 @@
+---
+import type { WorkExperienceCompany } from "@data/work-experience";
+
+type Props = {
+  items: WorkExperienceCompany[];
+  title?: string;
+};
+
+const { items, title = "سوابق کاری" } = Astro.props as Props;
+---
+
+<section class="not-prose my-12" dir="rtl">
+  <div class="mb-6 flex items-center gap-3">
+    <span class="inline-flex size-9 items-center justify-center rounded-full border border-black/10 bg-stone-100 text-black dark:border-white/15 dark:bg-stone-900 dark:text-white" aria-hidden="true">
+      <svg viewBox="0 0 24 24" class="size-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 7h18" />
+        <path d="M8 3v4" />
+        <path d="M16 3v4" />
+        <rect x="3" y="5" width="18" height="16" rx="2" />
+      </svg>
+    </span>
+    <h2 class="timeline-title m-0 text-2xl font-black tracking-tight text-black dark:text-white">{title}</h2>
+  </div>
+
+  <ol class="timeline-list m-0 list-none p-0">
+    {items.map((companyItem, companyIndex) => (
+      <li class="timeline-item relative pb-10" style={`--timeline-delay:${Math.min(companyIndex, 2) * 50}ms;`}>
+        <span class="timeline-rail" aria-hidden="true" />
+        <span class="timeline-node" aria-hidden="true" />
+        <span class="timeline-connector" aria-hidden="true" />
+
+        <article class="rounded-2xl border border-black/10 bg-stone-100 p-5 backdrop-blur-sm transition-colors dark:border-white/15 dark:bg-stone-900">
+          <div class="mb-4 flex flex-wrap items-start justify-between gap-2">
+            <div class="space-y-2">
+              <h3 class="m-0 flex items-center gap-2 text-xl font-black tracking-tight text-black dark:text-white">
+                <span class="inline-flex size-6 items-center justify-center rounded-full border border-black/10 bg-black/[0.03] dark:border-white/15 dark:bg-white/[0.03]" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" class="size-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 21h18" />
+                    <path d="M5 21V7l7-4 7 4v14" />
+                    <path d="M9 9h.01" />
+                    <path d="M15 9h.01" />
+                  </svg>
+                </span>
+                {companyItem.company}
+              </h3>
+
+              {companyItem.companyDescription && (
+                <p class="m-0 max-w-2xl text-sm leading-6 text-black/65 dark:text-white/70">
+                  {companyItem.companyDescription}
+                </p>
+              )}
+            </div>
+
+            {companyItem.companyPeriodLabel && (
+              <p class="m-0 flex items-center gap-2 text-xs font-semibold text-black/65 dark:text-white/70">
+                <span class="inline-flex size-5 items-center justify-center rounded-full border border-black/10 bg-black/[0.03] dark:border-white/15 dark:bg-white/[0.03]" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" class="size-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M8 2v4" />
+                    <path d="M16 2v4" />
+                    <rect x="3" y="5" width="18" height="17" rx="2" />
+                    <path d="M3 10h18" />
+                  </svg>
+                </span>
+                {companyItem.companyPeriodLabel}
+              </p>
+            )}
+          </div>
+
+          {companyItem.location && (
+            <p class="mb-4 mt-0 text-xs font-medium uppercase tracking-[0.08em] text-black/45 dark:text-white/55">{companyItem.location}</p>
+          )}
+
+          <ol class="role-list m-0 list-none p-0">
+            {companyItem.roles.map((roleItem) => (
+              <li class="role-item relative">
+                <span class="role-rail" aria-hidden="true" />
+                <span class="role-node" aria-hidden="true" />
+                <p class="role-card m-0 flex items-center gap-2 text-base font-semibold text-black/85 dark:text-white/85">
+                  <span class="inline-flex size-5 items-center justify-center rounded-full border border-black/10 bg-black/[0.03] dark:border-white/15 dark:bg-white/[0.03]" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" class="size-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="3" y="7" width="18" height="13" rx="2" />
+                      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                  </span>
+                  <span dir="ltr" class="inline-block w-full text-left" style="unicode-bidi: isolate;">{roleItem.title}</span>
+                </p>
+              </li>
+            ))}
+          </ol>
+        </article>
+      </li>
+    ))}
+  </ol>
+</section>
+
+<style>
+  .timeline-list {
+    position: relative;
+  }
+
+  .timeline-item {
+    --timeline-offset: 2rem;
+    padding-inline-start: var(--timeline-offset);
+  }
+
+  .timeline-item {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .timeline-item.is-pending {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+
+  .timeline-item.is-pending,
+  .timeline-item.is-visible {
+    transition: opacity 0.5s ease, transform 0.5s ease;
+    transition-delay: var(--timeline-delay, 0ms);
+  }
+
+  .timeline-item.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .timeline-item:last-child {
+    padding-bottom: 0;
+  }
+
+  .timeline-rail {
+    position: absolute;
+    inset-inline-start: calc(var(--timeline-offset) - 10px);
+    top: 24px;
+    bottom: -10px;
+    width: 1px;
+    background: linear-gradient(to bottom, rgba(15, 23, 42, 0.32), rgba(15, 23, 42, 0.1));
+  }
+
+  :global(html.dark) .timeline-rail {
+    background: linear-gradient(to bottom, rgba(248, 250, 252, 0.42), rgba(248, 250, 252, 0.08));
+  }
+
+  .timeline-node {
+    position: absolute;
+    inset-inline-start: calc(var(--timeline-offset) - 15px);
+    top: 8px;
+    width: 11px;
+    height: 11px;
+    border-radius: 9999px;
+    border: 1px solid rgba(15, 23, 42, 0.35);
+    background: rgba(255, 255, 255, 0.95);
+    box-shadow: none;
+  }
+
+  :global(html.dark) .timeline-node {
+    border-color: rgba(248, 250, 252, 0.45);
+    background: rgba(248, 250, 252, 0.95);
+    box-shadow: none;
+  }
+
+  .timeline-connector {
+    position: absolute;
+    top: 13px;
+    inset-inline-start: calc(var(--timeline-offset) - 10px);
+    width: 10px;
+    height: 1px;
+    background: rgba(15, 23, 42, 0.24);
+  }
+
+  :global(html.dark) .timeline-connector {
+    background: rgba(248, 250, 252, 0.28);
+  }
+
+  .timeline-item:last-child .timeline-rail {
+    display: none;
+  }
+
+  .role-list {
+    margin-top: 1rem;
+  }
+
+  .role-item {
+    padding-inline-start: 2rem;
+    padding-bottom: 1rem;
+  }
+
+  .role-item:last-child {
+    padding-bottom: 0;
+  }
+
+  .role-node {
+    position: absolute;
+    top: 0.65rem;
+    inset-inline-start: 0.2rem;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 9999px;
+    border: 1px solid rgba(15, 23, 42, 0.35);
+    background: rgba(255, 255, 255, 0.95);
+    box-shadow: none;
+  }
+
+  :global(html.dark) .role-node {
+    border-color: rgba(248, 250, 252, 0.45);
+    background: rgba(248, 250, 252, 0.95);
+    box-shadow: none;
+  }
+
+  .role-rail {
+    position: absolute;
+    top: 1.2rem;
+    bottom: -0.2rem;
+    inset-inline-start: 0.45rem;
+    width: 1px;
+    background: rgba(15, 23, 42, 0.2);
+  }
+
+  :global(html.dark) .role-rail {
+    background: rgba(248, 250, 252, 0.22);
+  }
+
+  .role-item:last-child .role-rail {
+    display: none;
+  }
+
+  .role-card {
+    min-height: 2.5rem;
+    border-radius: 0.75rem;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+    background: rgb(245 245 244);
+    padding: 0.55rem 0.75rem;
+  }
+
+  :global(html.dark) .role-card {
+    border-color: rgba(248, 250, 252, 0.15);
+    background: rgb(28 25 23);
+  }
+
+  @media (max-width: 640px) {
+    .timeline-item {
+      --timeline-offset: 1.8rem;
+    }
+  }
+</style>
+
+<script is:inline>
+  function initWorkTimeline() {
+    const items = document.querySelectorAll(".timeline-item");
+    if (!items.length) {
+      return;
+    }
+
+    if (!("IntersectionObserver" in window)) {
+      items.forEach((item) => {
+        item.classList.remove("is-pending");
+        item.classList.add("is-visible");
+      });
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries, obs) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.remove("is-pending");
+            entry.target.classList.add("is-visible");
+            obs.unobserve(entry.target);
+          }
+        });
+      },
+      {
+        rootMargin: "0px 0px 18% 0px",
+        threshold: 0.05,
+      }
+    );
+
+    items.forEach((item) => {
+      item.classList.add("is-pending");
+      if (!item.classList.contains("is-visible")) {
+        observer.observe(item);
+      }
+    });
+  }
+
+  initWorkTimeline();
+  document.addEventListener("DOMContentLoaded", initWorkTimeline);
+  document.addEventListener("astro:page-load", initWorkTimeline);
+  document.addEventListener("astro:after-swap", initWorkTimeline);
+</script>

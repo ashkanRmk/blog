@@ -1,0 +1,93 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import MdxNotice from "@components/MdxNotice.astro";
+import { formatToman } from "@lib/jalali";
+import type { BookingRecord } from "@lib/server/booking-types";
+import { pbGetOne } from "@lib/server/pocketbase";
+import { zibalMode } from "@lib/server/zibal";
+
+let mode: string | null = null;
+try {
+  mode = zibalMode();
+} catch (error) {
+  console.error(error);
+}
+
+if (mode !== "mock") {
+  return Astro.redirect("/", 302);
+}
+
+const trackId = Astro.url.searchParams.get("trackId")?.trim() ?? "";
+// Mock track ids are shaped "mock-{bookingId}-{hex}" (see lib/server/zibal.ts).
+const orderId = trackId.startsWith("mock-") ? (trackId.split("-")[1] ?? "") : "";
+
+let booking: BookingRecord | null = null;
+if (orderId) {
+  try {
+    booking = await pbGetOne<BookingRecord>("bookings", orderId);
+  } catch (error) {
+    console.error("Mock gateway could not load booking:", error);
+  }
+}
+
+function callbackUrl(success: boolean) {
+  const params = new URLSearchParams({
+    trackId,
+    success: success ? "1" : "0",
+    status: success ? "1" : "3",
+    orderId,
+  });
+  return `/api/booking/callback?${params.toString()}`;
+}
+---
+
+<PageLayout title="درگاه پرداخت آزمایشی" description="شبیه‌ساز درگاه پرداخت برای تست فرایند رزرو">
+  <Container>
+    <div class="animate space-y-8">
+      <h1 class="text-2xl font-black text-black dark:text-white">درگاه پرداخت آزمایشی 🧪</h1>
+
+      <MdxNotice type="warning" title="حالت تست">
+        این صفحه فقط برای تست فرایند رزرو است و هیچ پرداخت واقعی انجام نمی‌شود.
+      </MdxNotice>
+
+      {!booking || !trackId ? (
+        <div class="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-sm leading-7 text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200">
+          اطلاعات پرداخت پیدا نشد. لطفا فرایند رزرو را از ابتدا شروع کنید.
+        </div>
+      ) : (
+        <div class="space-y-6 rounded-2xl border border-black/15 p-6 dark:border-white/20">
+          <ul class="space-y-3 text-sm">
+            <li class="flex items-center justify-between gap-4 border-b border-black/10 pb-3 dark:border-white/10">
+              <span class="text-black/60 dark:text-white/70">مبلغ قابل پرداخت</span>
+              <span class="font-black text-black dark:text-white">{formatToman(booking.amount_toman)} تومان</span>
+            </li>
+            <li class="flex items-center justify-between gap-4">
+              <span class="text-black/60 dark:text-white/70">شناسه پیگیری</span>
+              <span dir="ltr" class="font-mono text-xs text-black/60 dark:text-white/60">{trackId}</span>
+            </li>
+          </ul>
+
+          <div class="flex flex-col gap-3 sm:flex-row">
+            <a
+              href={callbackUrl(true)}
+              data-astro-reload
+              data-astro-prefetch="false"
+              class="flex-1 rounded-lg border border-emerald-600/40 bg-emerald-50/80 px-4 py-3 text-center text-sm font-bold text-emerald-700 transition-colors hover:bg-emerald-100/80 dark:border-emerald-400/30 dark:bg-emerald-950/20 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
+            >
+              پرداخت موفق (تست)
+            </a>
+            <a
+              href={callbackUrl(false)}
+              data-astro-reload
+              data-astro-prefetch="false"
+              class="flex-1 rounded-lg border border-red-300/70 bg-red-50/80 px-4 py-3 text-center text-sm font-bold text-red-700 transition-colors hover:bg-red-100/80 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200 dark:hover:bg-red-950/40"
+            >
+              انصراف از پرداخت
+            </a>
+          </div>
+        </div>
+      )}
+    </div>
+  </Container>
+</PageLayout>

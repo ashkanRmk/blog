@@ -1,0 +1,408 @@
+---
+import { CHIP_IDLE } from "@lib/calendar-ui";
+import { formatNumber } from "@lib/utils";
+
+// Admin-only day/time picker for a paid booking that has no session time yet.
+// Markup only — all behaviour lives in the script below, driven by data-atp-*
+// hooks, mirroring how ShamsiCalendar.astro relates to BookingWizard.astro.
+// Rendered once per page; the booking id is stamped on open.
+
+type Props = {
+  durationMin: number;
+};
+
+const { durationMin } = Astro.props;
+
+const weekdays = ["ش", "ی", "د", "س", "چ", "پ", "ج"];
+
+// Every half hour of the day. Fixed set, so it is rendered server-side once.
+const halfHours = Array.from({ length: 48 }, (_, index) => {
+  const hour = Math.floor(index / 2);
+  const minute = index % 2 === 0 ? 0 : 30;
+  const value = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+  return { value, label: formatNumber(value) };
+});
+---
+
+<dialog
+  data-atp-dialog
+  class="w-[min(46rem,calc(100vw-2rem))] rounded-2xl border border-black/15 bg-white p-0 text-black backdrop:bg-black/40 dark:border-white/20 dark:bg-neutral-950 dark:text-white"
+>
+  <div class="max-h-[85vh] space-y-5 overflow-y-auto p-5">
+    <div class="flex items-start justify-between gap-4">
+      <div class="space-y-1">
+        <h2 class="text-lg font-black">تعیین زمان جلسه</h2>
+        <p class="text-xs leading-6 text-black/50 dark:text-white/50">
+          هیچ محدودیتی اعمال نمیشه: هر روز و هر ساعتی که با مشتری هماهنگ کردی رو انتخاب کن. مدت جلسه
+          {formatNumber(durationMin)} دقیقه‌ست و همه ساعت‌ها به وقت تهرانه.
+        </p>
+      </div>
+      <button
+        type="button"
+        data-atp-close
+        aria-label="بستن"
+        class="grid size-8 shrink-0 place-items-center rounded-lg text-black/60 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 dark:text-white/60 dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <div class="flex flex-col gap-5 sm:flex-row sm:items-start">
+      <!-- the calendar: every day from today on is selectable -->
+      <div class="w-full max-w-[22rem] space-y-3 rounded-2xl border border-black/15 p-4 dark:border-white/20 sm:w-[22rem] sm:shrink-0">
+        <div class="flex items-center justify-between border-b border-black/10 pb-3 dark:border-white/10">
+          <button
+            type="button"
+            data-atp-prev
+            aria-label="ماه قبل"
+            class="grid size-8 place-items-center rounded-lg text-black/60 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-25 dark:text-white/60 dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="9 6 15 12 9 18"></polyline>
+            </svg>
+          </button>
+          <div data-atp-title class="font-bold" aria-live="polite"></div>
+          <button
+            type="button"
+            data-atp-next
+            aria-label="ماه بعد"
+            class="grid size-8 place-items-center rounded-lg text-black/60 transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-25 dark:text-white/60 dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="size-4 fill-none stroke-current stroke-2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 6 9 12 15 18"></polyline>
+            </svg>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-7 gap-1 text-center text-xs text-black/40 dark:text-white/40">
+          {weekdays.map((day) => <div aria-hidden="true">{day}</div>)}
+        </div>
+
+        <div data-atp-grid role="grid" class="grid grid-cols-7 gap-1"></div>
+      </div>
+
+      <!-- hours: fixed half-hour chips plus a free field for anything between -->
+      <div class="w-full space-y-3">
+        <div class="text-sm font-bold">ساعت جلسه</div>
+        <div data-atp-times class="grid max-h-64 grid-cols-4 gap-2 overflow-y-auto pl-0.5 sm:grid-cols-5">
+          {halfHours.map((slot) => (
+            <button type="button" data-atp-time={slot.value} aria-pressed="false" class={CHIP_IDLE}>
+              {slot.label}
+            </button>
+          ))}
+        </div>
+
+        <label class="block space-y-1">
+          <span class="text-xs text-black/50 dark:text-white/50">یا ساعت دلخواه</span>
+          <input
+            type="time"
+            step="60"
+            data-atp-custom
+            dir="ltr"
+            class="w-full rounded-md border border-black/15 bg-transparent px-3 py-2 text-sm text-black outline-none transition focus:border-black/40 focus:ring-2 focus:ring-black/10 dark:border-white/20 dark:text-white dark:focus:border-white/40 dark:focus:ring-white/10"
+          />
+        </label>
+      </div>
+    </div>
+
+    <div class="space-y-3 border-t border-black/10 pt-4 dark:border-white/10">
+      <div data-atp-summary class="text-sm font-bold" aria-live="polite">روز و ساعت جلسه رو انتخاب کن.</div>
+      <p data-atp-error hidden class="text-sm text-red-600 dark:text-red-400" aria-live="polite"></p>
+      <button
+        type="button"
+        data-atp-submit
+        disabled
+        class="w-full rounded-lg border border-black/15 px-4 py-3 text-sm font-bold text-black transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-40 dark:border-white/20 dark:text-white dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+      >
+        ثبت زمان و ساخت رویداد تقویم
+      </button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+  import {
+    CHIP_IDLE,
+    CHIP_SELECTED,
+    DAY_AVAILABLE,
+    DAY_MUTED,
+    DAY_SELECTED,
+    DAY_TODAY_TINT,
+    monthAnchor,
+    monthKey,
+    tehranDayNoon,
+    todayCaption,
+  } from "@lib/calendar-ui";
+  import { formatJalaliDate, formatJalaliMonthTitle, jalaliDayKey, jalaliParts, tehranDateKey, weekdayIndexTehran } from "@lib/jalali";
+  import { formatNumber } from "@lib/utils";
+
+  const DAY_MS = 86_400_000;
+  // How far ahead the admin can page. A year is plenty for a consulting session.
+  const MONTHS_AHEAD = 12;
+
+  // The trigger buttons live on the booking cards, but the wiring belongs to this
+  // component: one delegated listener, registered once for the module's lifetime,
+  // means the picker opens regardless of what else is bound on the page. It
+  // targets whichever dialog instance is current, so a view-transition swap
+  // (which replaces the dialog element) can't leave a stale closure behind.
+  let openCurrentDialog: ((bookingId: string) => void) | null = null;
+
+  document.addEventListener("click", (event) => {
+    const trigger =
+      event.target instanceof Element ? event.target.closest<HTMLElement>("[data-set-time-booking]") : null;
+    const bookingId = trigger?.dataset.setTimeBooking;
+    if (bookingId) {
+      openCurrentDialog?.(bookingId);
+    }
+  });
+
+  function init() {
+    const dialog = document.querySelector<HTMLDialogElement>("[data-atp-dialog]");
+    if (!dialog || dialog.dataset.bound === "true") {
+      return;
+    }
+    dialog.dataset.bound = "true";
+
+    const q = <T extends HTMLElement>(selector: string) => dialog.querySelector<T>(selector);
+
+    const grid = q<HTMLElement>("[data-atp-grid]");
+    const title = q<HTMLElement>("[data-atp-title]");
+    const prev = q<HTMLButtonElement>("[data-atp-prev]");
+    const next = q<HTMLButtonElement>("[data-atp-next]");
+    const times = q<HTMLElement>("[data-atp-times]");
+    const custom = q<HTMLInputElement>("[data-atp-custom]");
+    const summary = q<HTMLElement>("[data-atp-summary]");
+    const errorText = q<HTMLElement>("[data-atp-error]");
+    const submit = q<HTMLButtonElement>("[data-atp-submit]");
+
+    if (!grid || !times || !submit) {
+      return;
+    }
+
+    // Today's Tehran day, at noon: the calendar's lower bound and the anchor
+    // every month is derived from.
+    const todayNoon = tehranDayNoon(new Date());
+    const todayKey = jalaliDayKey(todayNoon);
+
+    const months: Date[] = [];
+    let cursor = monthAnchor(todayNoon);
+    for (let i = 0; i <= MONTHS_AHEAD; i++) {
+      months.push(cursor);
+      cursor = monthAnchor(new Date(cursor.getTime() + 32 * DAY_MS));
+    }
+
+    const state = {
+      bookingId: null as string | null,
+      monthIndex: 0,
+      selectedDay: null as Date | null,
+      selectedTime: null as string | null,
+      submitting: false,
+    };
+
+    function setError(message: string | null) {
+      if (!errorText) return;
+      errorText.textContent = message ?? "";
+      errorText.hidden = !message;
+    }
+
+    function renderMonth() {
+      if (!grid) return;
+
+      const anchor = months[state.monthIndex];
+      const currentMonth = monthKey(anchor);
+
+      if (title) title.textContent = formatJalaliMonthTitle(anchor);
+      if (prev) prev.disabled = state.monthIndex === 0;
+      if (next) next.disabled = state.monthIndex >= months.length - 1;
+
+      grid.innerHTML = "";
+
+      const lead = weekdayIndexTehran(anchor);
+      for (let i = 0; i < lead; i++) {
+        grid.append(document.createElement("div"));
+      }
+
+      let day = anchor;
+      while (monthKey(day) === currentMonth) {
+        const key = jalaliDayKey(day);
+        const dayNumber = formatNumber(jalaliParts(day).jd);
+        const isToday = key === todayKey;
+        // No availability rules here on purpose — only the past is off limits.
+        const selectable = day.getTime() >= todayNoon.getTime();
+
+        if (selectable) {
+          const selected = state.selectedDay !== null && jalaliDayKey(state.selectedDay) === key;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.atpDay = tehranDateKey(day);
+          button.setAttribute("role", "gridcell");
+          button.className = `${selected ? DAY_SELECTED : DAY_AVAILABLE}${isToday && !selected ? ` ${DAY_TODAY_TINT}` : ""}`;
+
+          const label = document.createElement("span");
+          label.textContent = dayNumber;
+          button.append(label);
+          if (isToday) {
+            button.append(todayCaption());
+          }
+
+          grid.append(button);
+        } else {
+          const cell = document.createElement("div");
+          cell.className = DAY_MUTED;
+          const label = document.createElement("span");
+          label.textContent = dayNumber;
+          cell.append(label);
+          grid.append(cell);
+        }
+
+        day = new Date(day.getTime() + DAY_MS);
+      }
+    }
+
+    function renderTimeSelection() {
+      times?.querySelectorAll<HTMLButtonElement>("[data-atp-time]").forEach((chip) => {
+        const selected = chip.dataset.atpTime === state.selectedTime;
+        chip.className = selected ? CHIP_SELECTED : CHIP_IDLE;
+        chip.setAttribute("aria-pressed", selected ? "true" : "false");
+      });
+    }
+
+    function renderSummary() {
+      const ready = state.selectedDay !== null && state.selectedTime !== null;
+      if (submit) submit.disabled = !ready || state.submitting;
+
+      if (!summary) return;
+      if (!state.selectedDay) {
+        summary.textContent = "روز و ساعت جلسه رو انتخاب کن.";
+        return;
+      }
+
+      const dayLabel = formatJalaliDate(state.selectedDay);
+      summary.textContent = state.selectedTime
+        ? `${dayLabel} — ساعت ${formatNumber(state.selectedTime)}`
+        : `${dayLabel} — ساعت رو انتخاب کن.`;
+    }
+
+    function selectTime(value: string | null, fromCustomInput: boolean) {
+      state.selectedTime = value;
+      // The chips and the free field are one selection: picking a chip clears the
+      // field, and typing a time deselects every chip (no chip matches a value
+      // the field holds unless it is itself a half hour, which is harmless).
+      if (!fromCustomInput && custom) {
+        custom.value = "";
+      }
+      renderTimeSelection();
+      setError(null);
+      renderSummary();
+    }
+
+    grid.addEventListener("click", (event) => {
+      const target = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-atp-day]") : null;
+      if (!target?.dataset.atpDay) return;
+
+      const [year, month, day] = target.dataset.atpDay.split("-").map(Number);
+      // Noon of that Tehran day: matches how the grid itself is built.
+      state.selectedDay = new Date(Date.UTC(year, month - 1, day, 12));
+      setError(null);
+      renderMonth();
+      renderSummary();
+    });
+
+    times.addEventListener("click", (event) => {
+      const chip = event.target instanceof Element ? event.target.closest<HTMLButtonElement>("[data-atp-time]") : null;
+      if (!chip?.dataset.atpTime) return;
+      selectTime(chip.dataset.atpTime, false);
+    });
+
+    custom?.addEventListener("input", () => {
+      const value = custom.value.trim();
+      selectTime(/^\d{2}:\d{2}$/.test(value) ? value : null, true);
+    });
+
+    prev?.addEventListener("click", () => {
+      if (state.monthIndex === 0) return;
+      state.monthIndex -= 1;
+      renderMonth();
+    });
+
+    next?.addEventListener("click", () => {
+      if (state.monthIndex >= months.length - 1) return;
+      state.monthIndex += 1;
+      renderMonth();
+    });
+
+    const close = () => dialog.close();
+    q<HTMLButtonElement>("[data-atp-close]")?.addEventListener("click", close);
+    // Clicking the backdrop (i.e. the dialog element itself) also closes.
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) close();
+    });
+
+    submit.addEventListener("click", async () => {
+      if (state.submitting || !state.bookingId || !state.selectedDay || !state.selectedTime) {
+        return;
+      }
+
+      state.submitting = true;
+      submit.disabled = true;
+      const originalText = submit.textContent;
+      submit.textContent = "در حال ثبت…";
+      setError(null);
+
+      try {
+        const response = await fetch("/api/booking/admin/set-time", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            bookingId: state.bookingId,
+            date: tehranDateKey(state.selectedDay),
+            time: state.selectedTime,
+          }),
+        });
+
+        const result = (await response.json().catch(() => null)) as
+          | { ok?: boolean; gcalOk?: boolean; message?: string }
+          | null;
+
+        if (response.ok) {
+          if (result?.gcalOk === false && result.message) {
+            alert(result.message);
+          }
+          window.location.reload();
+          return;
+        }
+
+        setError(result?.message ?? "ثبت زمان جلسه ناموفق بود.");
+      } catch {
+        setError("ارتباط با سرور برقرار نشد.");
+      }
+
+      state.submitting = false;
+      submit.textContent = originalText;
+      renderSummary();
+    });
+
+    openCurrentDialog = (bookingId: string) => {
+      if (dialog.open) return;
+
+      state.bookingId = bookingId;
+      state.monthIndex = 0;
+      state.selectedDay = null;
+      state.selectedTime = null;
+      state.submitting = false;
+      if (custom) custom.value = "";
+
+      setError(null);
+      renderMonth();
+      renderTimeSelection();
+      renderSummary();
+      dialog.showModal();
+    };
+  }
+
+  document.addEventListener("astro:page-load", init);
+  init();
+</script>

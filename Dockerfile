@@ -1,4 +1,4 @@
-FROM node:20-bookworm-slim AS builder
+FROM docker.arvancloud.ir/node:20-bookworm-slim AS builder
 
 WORKDIR /app
 
@@ -16,12 +16,18 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm run build
 
+FROM docker.arvancloud.ir/node:20-bookworm-slim AS runtime
+WORKDIR /app
 
-FROM nginx:1.27-alpine AS runtime
+ENV NODE_ENV=production
+# The Astro node adapter defaults to 127.0.0.1:4321; the image exposes 80.
+ENV HOST=0.0.0.0
+ENV PORT=80
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=builder /app/dist /usr/share/nginx/html
+COPY --from=builder /app/package.json ./package.json
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/dist ./dist
 
 EXPOSE 80
 
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["node", "./dist/server/entry.mjs"]

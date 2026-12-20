@@ -1,0 +1,119 @@
+---
+import BookingIcon from "./BookingIcon.astro";
+
+type Props = {
+  mode: "consult" | "b2b" | "free";
+};
+
+const { mode } = Astro.props;
+
+// `pr-9` keeps the value clear of the icon. Physical `right`, not a logical
+// property: the icon must stay on the same side for every field, including the
+// dir="ltr" ones (email, telegram).
+const inputClass =
+  "w-full rounded-md border border-black/15 bg-transparent py-2 pl-3 pr-9 text-sm text-black outline-none transition focus:border-black/40 focus:ring-2 focus:ring-black/10 dark:border-white/20 dark:text-white dark:focus:border-white/40 dark:focus:ring-white/10";
+const labelClass = "block text-sm font-medium text-black dark:text-white";
+const errorClass = "hidden text-xs text-red-600 dark:text-red-400";
+const inputIconClass =
+  "pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-black/35 dark:text-white/35";
+// The textarea grows downwards, so its icon pins to the first line instead.
+const textareaIconClass = "pointer-events-none absolute right-3 top-3 size-4 text-black/35 dark:text-white/35";
+const summaryRowLabel = "flex items-center gap-2 text-black/60 dark:text-white/70";
+---
+
+<form data-booking-form novalidate class="space-y-6">
+  <div class="space-y-4 rounded-lg border border-black/15 p-4 dark:border-white/20">
+    {mode === "b2b" ? (
+      <div class="space-y-1">
+        <label for="booking-company" class={labelClass}>نام شرکت / کسب‌وکار</label>
+        <div class="relative">
+          <BookingIcon name="building" class={inputIconClass} />
+          <input id="booking-company" name="company_name" type="text" maxlength="120" placeholder="مثلا استارتاپ …" class={inputClass} />
+        </div>
+        <p data-error-for="company_name" class={errorClass}>لطفا نام شرکت یا کسب‌وکارتون رو وارد کنین.</p>
+      </div>
+    ) : (
+      <div class="space-y-1">
+        <label for="booking-name" class={labelClass}>نام و نام خانوادگی</label>
+        <div class="relative">
+          <BookingIcon name="user" class={inputIconClass} />
+          <input id="booking-name" name="full_name" type="text" maxlength="120" placeholder="نام کامل شما" class={inputClass} />
+        </div>
+        <p data-error-for="full_name" class={errorClass}>لطفا نام و نام خانوادگی رو وارد کنین.</p>
+      </div>
+    )}
+
+    <div class="space-y-1">
+      <label for="booking-email" class={labelClass}>ایمیل</label>
+      <div class="relative">
+        <BookingIcon name="mail" class={inputIconClass} />
+        <input
+          id="booking-email"
+          name="email"
+          type="email"
+          dir="ltr"
+          inputmode="email"
+          autocomplete="email"
+          maxlength="200"
+          placeholder="you@example.com"
+          class={inputClass}
+        />
+      </div>
+      <p class="text-xs text-black/40 dark:text-white/40">دعوت‌نامه جلسه و لینک Google Meet به این ایمیل ارسال میشه.</p>
+      <p data-error-for="email" class={errorClass}>فرمت ایمیل معتبر نیست.</p>
+    </div>
+
+    <div class="space-y-1">
+      <label for="booking-telegram" class={labelClass}>آیدی تلگرام</label>
+      <div class="relative">
+        <BookingIcon name="send" class={inputIconClass} />
+        <input id="booking-telegram" name="telegram_id" type="text" dir="ltr" maxlength="64" placeholder="@my_id" class={inputClass} />
+      </div>
+      <p class="text-xs text-black/40 dark:text-white/40">برای هماهنگی‌های جلسه ازش استفاده می‌کنم.</p>
+      <p data-error-for="telegram_id" class={errorClass}>لطفا آیدی تلگرامتون رو وارد کنین.</p>
+    </div>
+
+    <div class="space-y-1">
+      <label for="booking-description" class={labelClass}>توضیح کوتاه</label>
+      <div class="relative">
+        <BookingIcon name="message" class={textareaIconClass} />
+        <textarea
+          id="booking-description"
+          name="description"
+          rows="4"
+          maxlength="1500"
+          placeholder="چند خط درباره موضوعی که دوست دارین درموردش صحبت کنیم…"
+          class={inputClass}></textarea>
+      </div>
+      <p data-error-for="description" class={errorClass}>لطفا یه توضیح کوتاه درباره موضوع جلسه بنویسین.</p>
+    </div>
+  </div>
+
+  <div class="space-y-3 rounded-lg border border-black/15 p-4 text-sm dark:border-white/20">
+    <div class="font-black text-black dark:text-white">{mode === "free" ? "خلاصه رزرو" : "خلاصه پرداخت"}</div>
+    <div data-summary-when-row hidden class="flex items-center justify-between gap-4">
+      <span class={summaryRowLabel}>
+        <BookingIcon name="calendar" />
+        زمان جلسه
+      </span>
+      <span data-summary-when class="font-bold text-black dark:text-white"></span>
+    </div>
+    <div class="flex items-center justify-between gap-4 border-t border-black/10 pt-3 dark:border-white/10" aria-live="polite">
+      <span class={summaryRowLabel}>
+        <BookingIcon name="banknote" />
+        {mode === "free" ? "هزینه جلسه" : "مبلغ قابل پرداخت"}
+      </span>
+      <span data-summary-total class="font-black text-black dark:text-white"></span>
+    </div>
+  </div>
+
+  <button
+    type="submit"
+    data-submit
+    class="w-full rounded-lg border border-black/15 px-4 py-3 text-sm font-bold text-black transition-colors hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-black/40 disabled:pointer-events-none disabled:opacity-40 dark:border-white/20 dark:text-white dark:hover:bg-white/5 dark:focus-visible:ring-white/40"
+  >
+    {mode === "free" ? "رزرو بدون پرداخت" : "رزرو و پرداخت"}
+  </button>
+
+  <p data-form-message hidden class="text-sm text-red-600 dark:text-red-400" aria-live="polite"></p>
+</form>

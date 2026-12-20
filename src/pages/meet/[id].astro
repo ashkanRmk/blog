@@ -1,0 +1,516 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import { formatNumber } from "@lib/utils";
+import https from "node:https";
+
+type MeetingType = "b2b" | "mentoring" | string;
+
+type MeetingRecord = {
+  full_name: string;
+  type: MeetingType;
+  session_id: string;
+  email?: string;
+  start_date_time?: string;
+  is_finished?: boolean;
+};
+
+type MeetingsResponse = {
+  items?: MeetingRecord[];
+};
+
+const routeId = Astro.params.id?.trim();
+
+function getMeetingTitle(type: MeetingType) {
+  if (type === "b2b") {
+    return "مشاوره فنی کسب‌وکار و استارتاپ";
+  }
+
+  if (type === "mentoring") {
+    return "منتورینگ و مشاوره ۱:۱";
+  }
+
+  return "جلسه مشاوره";
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function parseIsFinished(value: unknown) {
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value === "number") {
+    return value === 1;
+  }
+
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") {
+      return true;
+    }
+    if (normalized === "false" || normalized === "0") {
+      return false;
+    }
+  }
+
+  return false;
+}
+
+function parseMeetingDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return null;
+  }
+
+  return date;
+}
+
+function formatJalaliDate(value: string) {
+  const date = parseMeetingDate(value);
+  if (!date) {
+    return null;
+  }
+
+  const parts = new Intl.DateTimeFormat("fa-IR-u-ca-persian", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "Asia/Tehran",
+  }).formatToParts(date);
+
+  const weekday = parts.find((part) => part.type === "weekday")?.value;
+  const day = parts.find((part) => part.type === "day")?.value;
+  const month = parts.find((part) => part.type === "month")?.value;
+  const year = parts.find((part) => part.type === "year")?.value;
+
+  if (!weekday || !day || !month || !year) {
+    return null;
+  }
+
+  return `${weekday}، ${day} ${month} ${year}`;
+}
+
+function formatMeetingTime(value: string) {
+  const date = parseMeetingDate(value);
+  if (!date) {
+    return null;
+  }
+
+  const formatter = new Intl.DateTimeFormat("fa-IR", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+    timeZone: "Asia/Tehran",
+  });
+
+  return formatter.format(date);
+}
+
+function isSelfSignedTlsError(error: unknown) {
+  if (!(error instanceof Error)) {
+    return false;
+  }
+
+  const code = (error as Error & { code?: string }).code;
+  const causeCode = (error as Error & { cause?: { code?: string } }).cause?.code;
+  return code === "DEPTH_ZERO_SELF_SIGNED_CERT" || causeCode === "DEPTH_ZERO_SELF_SIGNED_CERT";
+}
+
+function requestJson(url: URL, rejectUnauthorized: boolean) {
+  return new Promise<MeetingsResponse>((resolve, reject) => {
+    const request = https.get(
+      url,
+      {
+        headers: {
+          accept: "application/json",
+        },
+        rejectUnauthorized,
+      },
+      (response) => {
+        let responseText = "";
+
+        response.on("data", (chunk) => {
+          responseText += chunk.toString();
+        });
+
+        response.on("end", () => {
+          if (!response.statusCode || response.statusCode >= 400) {
+            reject(new Error(`Unexpected status code: ${response.statusCode ?? "unknown"}`));
+            return;
+          }
+
+          try {
+            resolve(JSON.parse(responseText) as MeetingsResponse);
+          } catch {
+            reject(new Error("Invalid JSON response from meetings API"));
+          }
+        });
+      }
+    );
+
+    request.on("error", reject);
+    request.setTimeout(10000, () => {
+      request.destroy(new Error("Meetings API request timed out"));
+    });
+  });
+}
+
+let pageTitle = "ورود به جلسه مشاوره";
+let pageDescription = "جزئیات جلسه و لینک ورود";
+let meeting: MeetingRecord | null = null;
+let errorMessage: string | null = null;
+
+if (!routeId) {
+  errorMessage = "شناسه جلسه معتبر نیست.";
+} else {
+  try {
+    const apiUrl = new URL("https://pocket.devsquad.ir/api/collections/meetings/records");
+    const safeRouteId = routeId.replaceAll("'", "\\'");
+    const filter = `(session_id='${safeRouteId}')`;
+    apiUrl.searchParams.set("filter", filter);
+
+    let result: MeetingsResponse;
+    try {
+      result = await requestJson(apiUrl, true);
+    } catch (error) {
+      if (!isSelfSignedTlsError(error)) {
+        throw error;
+      }
+
+      // Fallback for environments where the upstream certificate chain is self-signed.
+      result = await requestJson(apiUrl, false);
+    }
+
+    const firstMatch = result.items?.[0];
+
+    if (!firstMatch || !isNonEmptyString(firstMatch.full_name) || !isNonEmptyString(firstMatch.session_id) || !isNonEmptyString(firstMatch.type)) {
+      errorMessage = "جلسه‌ای با این شناسه پیدا نشد.";
+    } else {
+      meeting = {
+        full_name: firstMatch.full_name.trim(),
+        session_id: firstMatch.session_id.trim(),
+        type: firstMatch.type.trim(),
+        email: isNonEmptyString(firstMatch.email) ? firstMatch.email.trim() : undefined,
+        start_date_time: isNonEmptyString(firstMatch.start_date_time) ? firstMatch.start_date_time : undefined,
+        is_finished: parseIsFinished((firstMatch as MeetingRecord & { is_finished?: unknown }).is_finished),
+      };
+
+      pageTitle = getMeetingTitle(meeting.type);
+      pageDescription = `اطلاعات جلسه ${meeting.full_name}`;
+    }
+  } catch (error) {
+    console.error(error);
+    errorMessage = "در دریافت اطلاعات جلسه مشکلی رخ داد. لطفا چند دقیقه بعد دوباره تلاش کنید.";
+  }
+}
+
+const title = meeting ? getMeetingTitle(meeting.type) : "راهنمای ورود به جلسه";
+const formattedMeetingDate = meeting?.start_date_time ? formatJalaliDate(meeting.start_date_time) : null;
+const formattedMeetingTime = meeting?.start_date_time ? formatMeetingTime(meeting.start_date_time) : null;
+const sessionLink = meeting ? `http://meet.devsquad.ir/${encodeURIComponent(meeting.session_id)}` : null;
+const isFinishedMeeting = meeting?.is_finished === true;
+const participantLabel = meeting?.type === "b2b" ? "نام کسب و کار" : "نام شرکت‌کننده";
+const detailRows = meeting
+  ? [
+      {
+        key: "full_name",
+        icon: "user",
+        label: participantLabel,
+        value: meeting.full_name,
+        isTime: false,
+      },
+      ...(meeting.email
+        ? [
+            {
+              key: "email",
+              icon: "email",
+              label: "ایمیل",
+              value: meeting.email,
+              isTime: false,
+            },
+          ]
+        : []),
+      ...(formattedMeetingDate
+        ? [
+            {
+              key: "date",
+              icon: "calendar",
+              label: "تاریخ جلسه",
+              value: formattedMeetingDate,
+              isTime: true,
+            },
+          ]
+        : []),
+      ...(formattedMeetingTime
+        ? [
+            {
+              key: "time",
+              icon: "clock",
+              label: "زمان جلسه",
+              value: formattedMeetingTime,
+              isTime: true,
+            },
+          ]
+        : []),
+    ]
+  : [];
+---
+
+<PageLayout title={pageTitle} description={pageDescription}>
+  <Container>
+    <section class="animate space-y-8">
+      <div class="relative overflow-hidden rounded-3xl border border-[#0a3a78]/15 bg-[linear-gradient(135deg,rgb(245_245_244/var(--tw-bg-opacity,1))_0%,#eef6ff_46%,#d9e8ff_100%)] p-6 shadow-[#0a3a78]/12 backdrop-blur-sm dark:border-sky-400/30 dark:bg-[linear-gradient(135deg,rgba(15,23,42,0.9),rgba(23,37,84,0.55),rgba(15,23,42,0.9))] dark:shadow-sky-950/30 md:p-10">
+        <div class="absolute -right-14 -top-16 h-48 w-48 rounded-full bg-[#0a3a78]/14 blur-3xl dark:bg-sky-400/20"></div>
+        <div class="absolute -bottom-20 -left-20 h-56 w-56 rounded-full bg-[#2f80ed]/18 blur-3xl dark:bg-cyan-400/20"></div>
+        <div class="pointer-events-none absolute inset-0 bg-[linear-gradient(120deg,rgb(245_245_244/0.74),rgb(245_245_244/0.18)_38%,rgba(10,58,120,0.06)_100%)] dark:bg-[linear-gradient(120deg,rgba(186,230,253,0.10),rgba(186,230,253,0.04)_35%,rgba(186,230,253,0)_65%)]"></div>
+        <div class="relative space-y-4">
+          <p class="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white/80 px-3 py-1 text-xs font-bold text-black/70 dark:border-white/20 dark:bg-black/20 dark:text-white/80">
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            جلسه آنلاین
+          </p>
+          <h1 class="text-2xl font-black leading-10 text-black dark:text-white md:text-3xl">{title}</h1>
+          <p class="max-w-xl text-sm leading-7 text-black/60 dark:text-white/70">
+            برای شروع جلسه اطلاعات زیر را بررسی کنید. مدت این جلسه <strong class="text-black dark:text-white">{formatNumber(1)} ساعت</strong> است.
+          </p>
+        </div>
+      </div>
+
+      {errorMessage ? (
+        <div class="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-sm leading-7 text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200">
+          {errorMessage}
+        </div>
+      ) : meeting && (
+        <div class="space-y-6">
+          <div class="rounded-2xl border border-black/10 bg-transparent p-6 dark:border-white/10">
+            <ul class="space-y-4 text-sm">
+              {detailRows.map((row, index) => (
+                <li class:list={["flex items-start justify-between gap-4", index < detailRows.length - 1 && "border-b border-black/10 pb-3 dark:border-white/10"]}>
+                  <span class="inline-flex items-center gap-2 text-black/60 dark:text-white/70">
+                    {row.icon === "user" && (
+                      <svg xmlns="http://www.w3.org/2000/svg" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20 21a8 8 0 1 0-16 0"></path>
+                        <circle cx="12" cy="7" r="4"></circle>
+                      </svg>
+                    )}
+                    {row.icon === "email" && (
+                      <svg xmlns="http://www.w3.org/2000/svg" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="5" width="18" height="14" rx="2"></rect>
+                        <path d="m3 7 9 6 9-6"></path>
+                      </svg>
+                    )}
+                    {row.icon === "calendar" && (
+                      <svg xmlns="http://www.w3.org/2000/svg" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                        <line x1="16" y1="2" x2="16" y2="6"></line>
+                        <line x1="8" y1="2" x2="8" y2="6"></line>
+                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                      </svg>
+                    )}
+                    {row.icon === "clock" && (
+                      <svg xmlns="http://www.w3.org/2000/svg" class="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M12 7v5l3 2"></path>
+                      </svg>
+                    )}
+                    {row.label}
+                  </span>
+                  {row.isTime ? <time class="font-bold text-black dark:text-white">{row.value}</time> : <span class="font-bold text-black dark:text-white">{row.value}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          {!isFinishedMeeting && sessionLink && (
+            <a
+              href={sessionLink}
+              class="meeting-cta group relative flex items-center justify-between overflow-hidden rounded-2xl border border-[#0a3a78]/18 bg-[linear-gradient(100deg,#edf5ff_0%,rgb(245_245_244/var(--tw-bg-opacity,1))_52%,#d9e8ff_100%)] p-5 text-black  shadow-[#0a3a78]/12 backdrop-blur-sm transition-all duration-300 hover:-translate-y-0.5 hover:border-[#0a3a78]/25 hover:shadow-xl hover:shadow-[#0a3a78]/18 dark:border-sky-400/35 dark:bg-[linear-gradient(90deg,rgba(30,58,138,0.8),rgba(15,23,42,0.85),rgba(8,47,73,0.8))] dark:text-white dark:shadow-sky-950/30 dark:hover:shadow-sky-950/45"
+            >
+              <span class="meeting-cta-glow pointer-events-none absolute inset-0"></span>
+              <div class="space-y-1">
+                <div class="text-base font-black">ورود به اتاق جلسه</div>
+                <div class="text-sm text-black/60 dark:text-white/70">برای شروع مشاوره روی این دکمه کلیک کنید</div>
+              </div>
+              <span class="inline-flex size-11 items-center justify-center rounded-full border border-black/15 bg-white/80 text-black transition-transform duration-300 group-hover:-translate-x-1 dark:border-white/20 dark:bg-white/10 dark:text-white">
+                <svg xmlns="http://www.w3.org/2000/svg" class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M19 12H5"></path>
+                  <path d="m12 19-7-7 7-7"></path>
+                </svg>
+              </span>
+            </a>
+          )}
+
+          {isFinishedMeeting && (
+            <div class="rounded-2xl border border-[#0a3a78]/18 bg-[linear-gradient(100deg,#edf5ff_0%,rgb(245_245_244/var(--tw-bg-opacity,1))_52%,#d9e8ff_100%)] p-5 shadow-[#0a3a78]/12 backdrop-blur-sm dark:border-sky-400/35 dark:bg-[linear-gradient(90deg,rgba(30,58,138,0.8),rgba(15,23,42,0.85),rgba(8,47,73,0.8))] dark:shadow-sky-950/30">
+              <div class="space-y-1">
+                <div class="text-base font-black text-black dark:text-white">این جلسه به پایان رسیده</div>
+                <div class="text-sm text-black/60 dark:text-white/70">لطفا نظر خودتون رو درباره جلسه ای که داشتیم واسم بنویسین. ممنونم از وقتی که میذارین✌️</div>
+              </div>
+              <form id="meeting-comment-form" class="mt-4 space-y-3" data-email={meeting?.email ?? ""}>
+                <div class="space-y-1">
+                  <textarea
+                    id="meeting-comment-text"
+                    name="comment"
+                    rows="4"
+                    maxlength="1200"
+                    required
+                    class="w-full rounded-lg border border-black/15 bg-white/85 px-3 py-2 text-sm text-black outline-none transition focus:border-[#0a3a78]/45 focus:ring-2 focus:ring-[#0a3a78]/20 dark:border-white/20 dark:bg-black/20 dark:text-white dark:focus:border-sky-300/60 dark:focus:ring-sky-300/20"
+                  ></textarea>
+                </div>
+                <button
+                  id="meeting-comment-submit"
+                  type="submit"
+                  class="rounded-lg border border-black/15 bg-white/80 px-4 py-2 text-sm font-semibold text-black transition hover:bg-white dark:border-white/20 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
+                >
+                  ارسال نظر
+                </button>
+                <p id="meeting-comment-message" class="hidden text-sm"></p>
+              </form>
+              <p id="meeting-comment-success" class="hidden mt-4 text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                ممنون بابت کامنتی که گذاشتید.
+              </p>
+            </div>
+          )}
+
+          <p class="text-sm leading-7 text-black/60 dark:text-white/70">
+            در صورت بروز هرگونه مشکل، در تلگرام با من در ارتباط باشید:
+            <a href="https://t.me/ashkanrmk" class="font-bold text-[#0a3a78] transition-colors hover:text-[#062a58] dark:text-sky-300 dark:hover:text-sky-200">
+              t.me/ashkanrmk
+            </a>
+          </p>
+        </div>
+      )}
+    </section>
+  </Container>
+</PageLayout>
+
+<script>
+  function setCommentFormMessage(element: HTMLElement | null, message: string, isError: boolean) {
+    if (!element) {
+      return;
+    }
+    element.textContent = message;
+    element.classList.toggle("hidden", message.length === 0);
+    element.classList.toggle("text-red-600", isError && message.length > 0);
+    element.classList.toggle("dark:text-red-300", isError && message.length > 0);
+    element.classList.toggle("text-emerald-700", !isError && message.length > 0);
+    element.classList.toggle("dark:text-emerald-300", !isError && message.length > 0);
+  }
+
+  function initMeetingCommentForm() {
+    const form = document.getElementById("meeting-comment-form");
+    const message = document.getElementById("meeting-comment-message");
+    const submitButton = document.getElementById("meeting-comment-submit");
+    const successMessage = document.getElementById("meeting-comment-success");
+
+    if (!(form instanceof HTMLFormElement) || !(submitButton instanceof HTMLButtonElement)) {
+      return;
+    }
+
+    if (form.dataset.bound === "true") {
+      return;
+    }
+    form.dataset.bound = "true";
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+
+      const textarea = form.querySelector("textarea[name=\"comment\"]");
+      if (!(textarea instanceof HTMLTextAreaElement)) {
+        return;
+      }
+
+      const comment = textarea.value.trim();
+      if (!comment) {
+        setCommentFormMessage(message, "لطفا نظر خود را وارد کنید.", true);
+        return;
+      }
+
+      const emailValue = form.dataset.email?.trim() ?? "";
+      const payload = {
+        email: emailValue.length > 0 ? emailValue : null,
+        comment,
+      };
+
+      setCommentFormMessage(message, "", false);
+      submitButton.disabled = true;
+
+      try {
+        const response = await fetch("/api/meeting-comments", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(payload),
+        });
+
+        if (!response.ok) {
+          let errorText = "";
+          try {
+            const result = await response.json();
+            if (result?.message && typeof result.message === "string") {
+              errorText = result.message;
+            }
+          } catch {}
+
+          setCommentFormMessage(
+            message,
+            errorText ? `ثبت نظر ناموفق بود: ${errorText}` : "ثبت نظر با خطا مواجه شد. لطفا دوباره تلاش کنید.",
+            true
+          );
+          submitButton.disabled = false;
+          return;
+        }
+
+        form.classList.add("hidden");
+        successMessage?.classList.remove("hidden");
+      } catch {
+        setCommentFormMessage(
+          message,
+          "ارتباط با سرور برقرار نشد. لطفا اتصال اینترنت را بررسی کرده و دوباره تلاش کنید.",
+          true
+        );
+        submitButton.disabled = false;
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initMeetingCommentForm, { once: true });
+  } else {
+    initMeetingCommentForm();
+  }
+</script>
+
+<style>
+  .meeting-cta-glow::before {
+    content: "";
+    position: absolute;
+    inset: -140% -20%;
+    background: linear-gradient(110deg, transparent 40%, rgba(255, 255, 255, 0.8) 50%, transparent 60%);
+    transform: translateX(-55%) rotate(8deg);
+    animation: cta-light-sweep 3.2s ease-in-out infinite;
+  }
+
+  :global(.dark) .meeting-cta-glow::before {
+    background: linear-gradient(110deg, transparent 40%, rgba(125, 211, 252, 0.26) 50%, transparent 60%);
+  }
+
+  @keyframes cta-light-sweep {
+    0% {
+      transform: translateX(-55%) rotate(8deg);
+    }
+    60%,
+    100% {
+      transform: translateX(70%) rotate(8deg);
+    }
+  }
+</style>

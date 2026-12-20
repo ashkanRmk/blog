@@ -1,0 +1,566 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import AdminTimePicker from "@components/booking/AdminTimePicker.astro";
+import { formatJalaliDate, formatTehranTime, formatToman } from "@lib/jalali";
+import { formatNumber } from "@lib/utils";
+import {
+  ADMIN_COOKIE_NAME,
+  checkAdminPassword,
+  createAdminCookieValue,
+  verifyAdminCookie,
+} from "@lib/server/admin-auth";
+import {
+  SESSION_TYPE_LABELS,
+  type BookingRecord,
+  type BookingSlotRecord,
+  type BookingStatus,
+} from "@lib/server/booking-types";
+import { checkGoogleHealth, type GoogleHealth } from "@lib/server/google-calendar";
+import { pbList } from "@lib/server/pocketbase";
+import { rateLimit, requestIp } from "@lib/server/rate-limit";
+import { loadBookingConfig } from "@lib/server/slots";
+
+Astro.response.headers.set("cache-control", "no-store");
+
+let loginError = false;
+let loginErrorText = "رمز عبور اشتباهه.";
+
+if (Astro.request.method === "POST") {
+  const formData = await Astro.request.formData();
+
+  if (formData.get("action") === "logout") {
+    Astro.cookies.delete(ADMIN_COOKIE_NAME, { path: "/" });
+    return Astro.redirect("/sessions/list", 303);
+  }
+
+  let clientIp = "unknown";
+  try {
+    clientIp = requestIp(Astro.request, Astro.clientAddress);
+  } catch {
+    clientIp = requestIp(Astro.request);
+  }
+
+  if (!rateLimit(`admin-login:${clientIp}`, 10, 15 * 60_000)) {
+    loginError = true;
+    loginErrorText = "تعداد تلاش‌ها زیاد است. ربع ساعت دیگه دوباره امتحان کنین.";
+  } else {
+    const password = String(formData.get("password") ?? "");
+    if (password && checkAdminPassword(password)) {
+      const cookie = createAdminCookieValue();
+      Astro.cookies.set(ADMIN_COOKIE_NAME, cookie.value, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: import.meta.env.PROD,
+        path: "/",
+        maxAge: cookie.maxAge,
+      });
+      return Astro.redirect("/sessions/list", 303);
+    }
+
+    // Blunt brute-force attempts a little.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    loginError = true;
+  }
+}
+
+const authed = verifyAdminCookie(Astro.cookies.get(ADMIN_COOKIE_NAME)?.value);
+
+const sortParam = Astro.url.searchParams.get("sort") === "upcoming" ? "upcoming" : "latest";
+
+type BookingView = BookingRecord & {
+  slots: BookingSlotRecord[];
+  sessionStart: number | null;
+  sessionEnd: number | null;
+  isPast: boolean;
+  // A slot that still counts as this booking's session time. Released slots
+  // don't, so a paid booking that lost one can be given a new time.
+  hasSessionTime: boolean;
+};
+
+let upcoming: BookingView[] = [];
+let past: BookingView[] = [];
+let loadError = false;
+let googleHealth: GoogleHealth = { state: "unconfigured" };
+let missingCalendarEvents = 0;
+let sessionDurationMin: number | null = null;
+
+if (authed) {
+  try {
+    googleHealth = await checkGoogleHealth();
+  } catch (error) {
+    console.error("Google health probe threw:", error);
+    googleHealth = { state: "error", message: "probe failed" };
+  }
+
+  try {
+    sessionDurationMin = (await loadBookingConfig()).session_duration_min;
+  } catch (error) {
+    // Without the duration we can't offer the time picker, but the list itself
+    // must still render.
+    console.error("Failed to load booking config for admin:", error);
+  }
+
+  try {
+    const [records, slots] = await Promise.all([
+      pbList<BookingRecord>("bookings", { sort: "-created" }),
+      pbList<BookingSlotRecord>("booking_slots", { sort: "start_utc" }),
+    ]);
+
+    const slotsByBooking = new Map<string, BookingSlotRecord[]>();
+    for (const slot of slots) {
+      const existing = slotsByBooking.get(slot.booking);
+      if (existing) {
+        existing.push(slot);
+      } else {
+        slotsByBooking.set(slot.booking, [slot]);
+      }
+    }
+
+    const now = Date.now();
+    const views: BookingView[] = records.map((record) => {
+      const bookingSlots = slotsByBooking.get(record.id) ?? [];
+      const active = bookingSlots.filter((slot) => slot.state === "booked" || slot.state === "conflict");
+      const starts = active.map((slot) => Date.parse(slot.start_utc)).filter((time) => Number.isFinite(time));
+      const ends = active.map((slot) => Date.parse(slot.end_utc)).filter((time) => Number.isFinite(time));
+
+      const sessionStart = starts.length > 0 ? Math.min(...starts) : null;
+      const sessionEnd = ends.length > 0 ? Math.max(...ends) : null;
+
+      return {
+        ...record,
+        slots: bookingSlots,
+        sessionStart,
+        sessionEnd,
+        // Only a booking whose session time has actually elapsed counts as held.
+        isPast: sessionEnd !== null && sessionEnd < now,
+        hasSessionTime: bookingSlots.some(
+          (slot) => slot.state === "booked" || slot.state === "held" || slot.state === "conflict"
+        ),
+      };
+    });
+
+    upcoming = views.filter((view) => !view.isPast);
+    past = views.filter((view) => view.isPast);
+
+    if (sortParam === "upcoming") {
+      // Closest session first; bookings still waiting for a time (فوری) need
+      // action soonest, so they lead the list.
+      upcoming.sort((a, b) => {
+        if (a.sessionStart === null && b.sessionStart === null) return Date.parse(b.created) - Date.parse(a.created);
+        if (a.sessionStart === null) return -1;
+        if (b.sessionStart === null) return 1;
+        return a.sessionStart - b.sessionStart;
+      });
+    } else {
+      upcoming.sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
+    }
+
+    // Most recently held sessions first.
+    past.sort((a, b) => (b.sessionStart ?? 0) - (a.sessionStart ?? 0));
+
+    // Paid sessions whose Google event never got created — these are the ones
+    // with a retry button on their card. Immediate sessions count too once an
+    // admin has given them a time.
+    missingCalendarEvents = views
+      .filter((view) => view.status === "paid")
+      .reduce(
+        (count, view) =>
+          count +
+          view.slots.filter((slot) => slot.state === "booked" && slot.gcal_status !== "created" && slot.gcal_status !== "skipped")
+            .length,
+        0
+      );
+  } catch (error) {
+    console.error("Failed to load bookings for admin:", error);
+    loadError = true;
+  }
+}
+
+const STATUS_LABELS: Record<BookingStatus, string> = {
+  paid: "پرداخت‌شده",
+  pending: "در انتظار پرداخت",
+  failed: "ناموفق",
+  canceled: "لغوشده",
+  expired: "منقضی‌شده",
+};
+
+const STATUS_CLASSES: Record<BookingStatus, string> = {
+  paid: "border-emerald-600/40 text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-300",
+  pending: "border-amber-500/40 text-amber-700 dark:border-amber-400/30 dark:text-amber-300",
+  failed: "border-red-300/70 text-red-700 dark:border-red-900/60 dark:text-red-300",
+  canceled: "border-black/15 text-black/50 dark:border-white/20 dark:text-white/50",
+  expired: "border-black/15 text-black/50 dark:border-white/20 dark:text-white/50",
+};
+
+const SLOT_STATE_LABELS: Record<BookingSlotRecord["state"], string> = {
+  booked: "رزروشده",
+  held: "در انتظار پرداخت",
+  released: "آزادشده",
+  conflict: "تداخل زمانی",
+};
+
+const badgeBase = "inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-bold";
+const fieldLabel = "text-xs text-black/40 dark:text-white/40";
+const fieldValue = "text-sm font-bold text-black dark:text-white";
+const total = upcoming.length + past.length;
+---
+
+<PageLayout title="جلسه‌های رزروشده" description="مدیریت جلسه‌های مشاوره">
+  <Container>
+    {!authed ? (
+      <div class="animate space-y-8">
+        <h1 class="text-2xl font-black text-black dark:text-white">ورود به مدیریت جلسه‌ها</h1>
+        <form method="post" class="space-y-4 rounded-lg border border-black/15 p-4 dark:border-white/20">
+          <div class="space-y-1">
+            <label for="admin-password" class="block text-sm font-medium text-black dark:text-white">رمز عبور</label>
+            <input
+              id="admin-password"
+              name="password"
+              type="password"
+              required
+              autocomplete="current-password"
+              class="w-full rounded-md border border-black/15 bg-transparent px-3 py-2 text-sm text-black outline-none transition focus:border-black/40 focus:ring-2 focus:ring-black/10 dark:border-white/20 dark:text-white dark:focus:border-white/40 dark:focus:ring-white/10"
+            />
+          </div>
+          {loginError && <p class="text-sm text-red-600 dark:text-red-400">{loginErrorText}</p>}
+          <button
+            type="submit"
+            class="rounded-md border border-black/15 px-4 py-2 text-sm font-semibold text-black transition-colors hover:bg-black/5 dark:border-white/20 dark:text-white dark:hover:bg-white/5"
+          >
+            ورود
+          </button>
+        </form>
+      </div>
+    ) : (
+      <div class="animate space-y-8">
+        <div class="flex items-center justify-between gap-4">
+          <h1 class="text-2xl font-black text-black dark:text-white">جلسه‌های رزروشده</h1>
+          <form method="post">
+            <input type="hidden" name="action" value="logout" />
+            <button
+              type="submit"
+              class="rounded-md border border-black/15 px-3 py-1.5 text-sm text-black/60 transition-colors hover:bg-black/5 dark:border-white/20 dark:text-white/60 dark:hover:bg-white/5"
+            >
+              خروج
+            </button>
+          </form>
+        </div>
+
+        {loadError && (
+          <div class="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-sm leading-7 text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200">
+            دریافت فهرست رزروها ممکن نشد. لطفا صفحه را رفرش کنید.
+          </div>
+        )}
+
+        {googleHealth.state === "error" && (
+          <div class="space-y-2 rounded-2xl border border-red-200 bg-red-50/80 p-5 text-sm leading-7 text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200">
+            <p class="font-black">⚠️ اتصال Google Calendar کار نمی‌کنه</p>
+            <p>
+              تا وقتی این مشکل حل نشه، برای جلسه‌های جدید رویداد و لینک Google Meet ساخته نمیشه و ساعت‌های
+              پُرِ تقویم خودت هم از لیست زمان‌های خالی حذف نمیشن (یعنی ممکنه روی یه جلسه دیگه رزرو بخوری).
+              پرداخت و ثبت رزرو مشکلی نداره.
+            </p>
+            <p>
+              برای رفع مشکل، رفرش‌توکن رو دوباره بساز و مقدار
+              <code dir="ltr" class="rounded bg-black/10 px-1.5 py-0.5 text-xs dark:bg-white/10">GOOGLE_REFRESH_TOKEN</code>
+              رو به‌روز کن:
+            </p>
+            <p dir="ltr" class="rounded bg-black/10 px-2 py-1 font-mono text-xs dark:bg-white/10">
+              node scripts/google-oauth-setup.mjs &lt;client_id&gt; &lt;client_secret&gt;
+            </p>
+            <p class="text-xs opacity-80" dir="ltr">{googleHealth.message}</p>
+          </div>
+        )}
+
+        {googleHealth.state === "unconfigured" && (
+          <div class="rounded-2xl border border-amber-300/70 bg-amber-50/80 p-5 text-sm leading-7 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/12 dark:text-amber-100">
+            <p class="font-black">Google Calendar تنظیم نشده</p>
+            <p>
+              مقدارهای <code dir="ltr" class="rounded bg-black/10 px-1.5 py-0.5 text-xs dark:bg-white/10">GOOGLE_*</code>
+              ست نشدن، پس رویداد تقویم و لینک Meet برای جلسه‌ها ساخته نمیشه.
+            </p>
+          </div>
+        )}
+
+        {missingCalendarEvents > 0 && (
+          <div class="rounded-2xl border border-amber-300/70 bg-amber-50/80 p-5 text-sm leading-7 text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/12 dark:text-amber-100">
+            {formatNumber(missingCalendarEvents)} جلسه پرداخت‌شده رویداد تقویم نداره. با دکمه «تلاش دوباره» روی همون جلسه می‌تونی
+            دوباره بسازیش.
+          </div>
+        )}
+
+        {googleHealth.state === "ok" && missingCalendarEvents === 0 && (
+          <p class="text-xs text-emerald-700 dark:text-emerald-300">✓ اتصال Google Calendar سالمه.</p>
+        )}
+
+        {!loadError && total > 0 && (
+          <div class="flex flex-wrap items-center gap-2 text-sm">
+            <span class="text-black/40 dark:text-white/40">ترتیب:</span>
+            <a
+              href="/sessions/list"
+              class:list={[
+                "rounded-md border px-3 py-1.5 transition-colors",
+                sortParam === "latest"
+                  ? "border-transparent bg-black font-bold text-white dark:bg-white dark:text-black"
+                  : "border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/5",
+              ]}
+            >
+              جدیدترین رزرو
+            </a>
+            <a
+              href="/sessions/list?sort=upcoming"
+              class:list={[
+                "rounded-md border px-3 py-1.5 transition-colors",
+                sortParam === "upcoming"
+                  ? "border-transparent bg-black font-bold text-white dark:bg-white dark:text-black"
+                  : "border-black/15 hover:bg-black/5 dark:border-white/20 dark:hover:bg-white/5",
+              ]}
+            >
+              نزدیک‌ترین جلسه
+            </a>
+          </div>
+        )}
+
+        {!loadError && total === 0 && (
+          <p class="text-sm text-black/50 dark:text-white/50">هنوز رزروی ثبت نشده.</p>
+        )}
+
+        <div class="flex flex-col gap-4" data-admin-list>
+          {[...upcoming, ...past].map((booking) => {
+            const isB2b = booking.type === "b2b";
+            const clientName = (isB2b ? booking.company_name : booking.full_name) || "—";
+            const nameLabel = isB2b ? "نام شرکت" : "نام و نام خانوادگی";
+            const canInquire = booking.status === "pending" && Boolean(booking.zibal_track_id);
+            // Covers a فوری session agreed on Telegram, and any paid booking that
+            // ended up without a time at all.
+            const canSetTime = booking.status === "paid" && !booking.hasSessionTime && sessionDurationMin !== null;
+
+            // Plain divs on purpose: global.css styles bare `article` with prose
+            // typography and pins bare `header` to `position: fixed`.
+            return (
+              <div
+                class:list={[
+                  "space-y-4 rounded-2xl border p-5",
+                  booking.isPast
+                    ? "border-black/10 bg-black/[0.02] dark:border-white/10 dark:bg-white/[0.02]"
+                    : "border-black/15 dark:border-white/20",
+                ]}
+              >
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div class="space-y-0.5">
+                    <div class={fieldLabel}>{nameLabel}</div>
+                    <div class="text-base font-black text-black dark:text-white">{clientName}</div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    {booking.isPast && (
+                      <span class={`${badgeBase} border-black/15 text-black/50 dark:border-white/20 dark:text-white/50`}>
+                        برگزار شده
+                      </span>
+                    )}
+                    <span class={`${badgeBase} border-black/15 text-black/60 dark:border-white/20 dark:text-white/60`}>
+                      {SESSION_TYPE_LABELS[booking.type] ?? booking.type}
+                    </span>
+                    <span class={`${badgeBase} ${STATUS_CLASSES[booking.status] ?? STATUS_CLASSES.pending}`}>
+                      {STATUS_LABELS[booking.status] ?? booking.status}
+                    </span>
+                    {booking.type === "immediate" && booking.status === "paid" && !booking.hasSessionTime && (
+                      <span class={`${badgeBase} border-amber-500/40 text-amber-700 dark:border-amber-400/30 dark:text-amber-300`}>
+                        نیاز به هماهنگی تلگرام
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div class="grid gap-3 sm:grid-cols-2">
+                  <div class="space-y-0.5">
+                    <div class={fieldLabel}>ایمیل</div>
+                    <div class={fieldValue}><span dir="ltr">{booking.email}</span></div>
+                  </div>
+                  <div class="space-y-0.5">
+                    <div class={fieldLabel}>آیدی تلگرام</div>
+                    <div class={fieldValue}><span dir="ltr">{booking.telegram_id}</span></div>
+                  </div>
+                  <div class="space-y-0.5">
+                    <div class={fieldLabel}>مبلغ</div>
+                    <div class={fieldValue}>{formatToman(booking.amount_toman)} تومان</div>
+                  </div>
+                  <div class="space-y-0.5">
+                    <div class={fieldLabel}>تاریخ ثبت رزرو</div>
+                    <div class={fieldValue}>{formatJalaliDate(new Date(booking.created))}</div>
+                  </div>
+                  {booking.zibal_ref_number && (
+                    <div class="space-y-0.5 sm:col-span-2">
+                      <div class={fieldLabel}>شماره پیگیری</div>
+                      <div class="font-mono text-xs text-black/60 dark:text-white/60" dir="ltr">{booking.zibal_ref_number}</div>
+                    </div>
+                  )}
+                </div>
+
+                {booking.description && (
+                  <div class="space-y-1">
+                    <div class={fieldLabel}>موضوع جلسه</div>
+                    <p class="rounded-md bg-black/5 px-3 py-2 text-sm leading-7 text-black/70 dark:bg-white/5 dark:text-white/70">
+                      {booking.description}
+                    </p>
+                  </div>
+                )}
+
+                {booking.slots.length > 0 && (
+                  <div class="space-y-1">
+                    <div class={fieldLabel}>زمان جلسه</div>
+                    <ul class="space-y-2">
+                      {booking.slots.map((slot) => {
+                        const start = new Date(slot.start_utc);
+                        return (
+                          <li class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-black/10 px-3 py-2 text-sm dark:border-white/10">
+                            <span class="font-bold text-black dark:text-white">
+                              {formatJalaliDate(start)} — {formatTehranTime(start)}
+                            </span>
+                            <span class="flex flex-wrap items-center gap-2">
+                              {slot.state !== "booked" && (
+                                <span
+                                  class={`${badgeBase} ${
+                                    slot.state === "conflict"
+                                      ? "border-red-300/70 text-red-700 dark:border-red-900/60 dark:text-red-300"
+                                      : "border-black/15 text-black/50 dark:border-white/20 dark:text-white/50"
+                                  }`}
+                                >
+                                  {SLOT_STATE_LABELS[slot.state] ?? slot.state}
+                                </span>
+                              )}
+                              {slot.meet_link && (
+                                <a
+                                  href={slot.meet_link}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  class="font-bold text-black underline underline-offset-2 dark:text-white"
+                                >
+                                  لینک جلسه
+                                </a>
+                              )}
+                              {slot.state === "booked" && (slot.gcal_status === "failed" || slot.gcal_status === "pending") && (
+                                <>
+                                  <span class={`${badgeBase} border-red-300/70 text-red-700 dark:border-red-900/60 dark:text-red-300`}>
+                                    {slot.gcal_status === "failed" ? "تقویم ایجاد نشد" : "تقویم در انتظار"}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    data-retry-slot={slot.id}
+                                    class="rounded-md border border-black/15 px-2 py-1 text-xs font-semibold text-black transition-colors hover:bg-black/5 dark:border-white/20 dark:text-white dark:hover:bg-white/5"
+                                  >
+                                    تلاش دوباره
+                                  </button>
+                                </>
+                              )}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {(canInquire || canSetTime) && (
+                <div class="flex flex-wrap items-center gap-2">
+                  {canInquire && (
+                    <button
+                      type="button"
+                      data-inquiry-booking={booking.id}
+                      class="rounded-md border border-black/15 px-3 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-black/5 dark:border-white/20 dark:text-white dark:hover:bg-white/5"
+                    >
+                      استعلام وضعیت پرداخت
+                    </button>
+                  )}
+
+                  {canSetTime && (
+                    <button
+                      type="button"
+                      data-set-time-booking={booking.id}
+                      class="rounded-md border border-black/15 px-3 py-1.5 text-xs font-semibold text-black transition-colors hover:bg-black/5 dark:border-white/20 dark:text-white dark:hover:bg-white/5"
+                    >
+                      تعیین زمان جلسه
+                    </button>
+                  )}
+                </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {sessionDurationMin !== null && <AdminTimePicker durationMin={sessionDurationMin} />}
+      </div>
+    )}
+  </Container>
+</PageLayout>
+
+<script>
+  function initAdminActions() {
+    const list = document.querySelector<HTMLElement>("[data-admin-list]");
+    if (!list || list.dataset.bound === "true") {
+      return;
+    }
+    list.dataset.bound = "true";
+
+    list.addEventListener("click", async (event) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) return;
+
+      // «تعیین زمان جلسه» is wired up by AdminTimePicker itself, not here.
+      const retryButton = target.closest<HTMLButtonElement>("[data-retry-slot]");
+      const inquiryButton = target.closest<HTMLButtonElement>("[data-inquiry-booking]");
+      const button = retryButton ?? inquiryButton;
+      if (!button) return;
+
+      const url = retryButton ? "/api/booking/admin/retry-gcal" : "/api/booking/admin/inquiry";
+      const payload = retryButton
+        ? { slotId: retryButton.dataset.retrySlot }
+        : { bookingId: inquiryButton?.dataset.inquiryBooking };
+
+      button.disabled = true;
+      const originalText = button.textContent;
+      button.textContent = "در حال انجام…";
+
+      try {
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+
+        if (response.ok) {
+          try {
+            const result = await response.json();
+            // "Still pending" is informational — reloading would show no change.
+            if (result?.status === "pending" && typeof result?.message === "string") {
+              alert(result.message);
+              button.disabled = false;
+              button.textContent = originalText;
+              return;
+            }
+          } catch {}
+          window.location.reload();
+          return;
+        }
+
+        let message = "عملیات ناموفق بود.";
+        try {
+          const result = await response.json();
+          if (typeof result?.message === "string") {
+            message = result.message;
+          }
+        } catch {}
+        alert(message);
+      } catch {
+        alert("ارتباط با سرور برقرار نشد.");
+      }
+
+      button.disabled = false;
+      button.textContent = originalText;
+    });
+  }
+
+  document.addEventListener("astro:page-load", initAdminActions);
+  initAdminActions();
+</script>

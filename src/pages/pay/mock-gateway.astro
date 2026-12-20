@@ -1,0 +1,29 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import { formatToman } from "@lib/jalali";
+import { getDirectPayment, validTrack } from "@lib/server/direct-payments";
+import { zibalMode } from "@lib/server/zibal";
+
+if (zibalMode() !== "mock") return Astro.redirect("/pay", 302);
+Astro.response.headers.set("Cache-Control", "no-store");
+Astro.response.headers.set("X-Robots-Tag", "noindex");
+const trackId = Astro.url.searchParams.get("trackId") ?? "";
+const orderId = validTrack(trackId) && trackId.startsWith("mock-") ? trackId.split("-")[1] : "";
+const order = await getDirectPayment(orderId).catch(() => null);
+if (!order || order.zibal_track_id !== trackId) return Astro.redirect("/pay/fail", 302);
+const callback = (success: string) => "/api/pay/callback?" + new URLSearchParams({ trackId, orderId, success });
+---
+<PageLayout title="درگاه پرداخت آزمایشی" description="شبیه‌ساز پرداخت مستقیم">
+  <Container>
+    <div class="animate mx-auto max-w-lg space-y-5 rounded-2xl border border-black/15 p-6 dark:border-white/20">
+      <h1 class="text-xl font-black">درگاه پرداخت آزمایشی</h1>
+      <p>هیچ پرداخت واقعی انجام نمی‌شود.</p>
+      <p>{formatToman(order.amount_toman)} تومان</p>
+      <div class="flex flex-wrap gap-4">
+        <a data-astro-reload data-astro-prefetch="false" class="underline" href={callback("1")}>پرداخت موفق (تست)</a>
+        <a data-astro-reload data-astro-prefetch="false" class="underline" href={callback("0")}>انصراف از پرداخت</a>
+      </div>
+    </div>
+  </Container>
+</PageLayout>

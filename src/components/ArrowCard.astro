@@ -2,7 +2,7 @@
 import type { CollectionEntry } from "astro:content";
 
 type CustomEntry = {
-  href: string;
+  href?: string;
   target?: "_blank" | "_self" | "_parent" | "_top";
   rel?: string;
   data: {
@@ -13,28 +13,60 @@ type CustomEntry = {
 
 type Props = {
   entry: CollectionEntry<"blog"> | CustomEntry;
-}
+  /** Render as a <button> for in-page actions instead of a navigating link. */
+  as?: "a" | "button";
+  /** Let the description wrap onto several lines instead of truncating it. */
+  wrap?: boolean;
+  class?: string;
+  [key: string]: unknown;
+};
 
-const { entry } = Astro.props;
-const href = "href" in entry ? entry.href : `/${entry.collection}/${entry.slug}`;
-const target = "href" in entry ? entry.target : undefined;
-const rel = "href" in entry ? (entry.rel ?? (entry.target === "_blank" ? "noopener noreferrer" : undefined)) : undefined;
+const { entry, as = "a", wrap = false, class: className, ...rest } = Astro.props as Props;
+
+const isCollectionEntry = "collection" in entry;
+const href = isCollectionEntry ? `/${entry.collection}/${entry.slug}` : entry.href;
+const target = isCollectionEntry ? undefined : entry.target;
+const rel = isCollectionEntry ? undefined : (entry.rel ?? (entry.target === "_blank" ? "noopener noreferrer" : undefined));
+
+const Tag = as === "button" ? "button" : "a";
+const tagAttrs = as === "button" ? { type: "button" as const } : { href, target, rel };
+
+// Guarded so cards that don't use these slots keep byte-identical markup.
+const hasTitleBadge = Astro.slots.has("title-badge");
+const hasAside = Astro.slots.has("aside");
+
+const classes = [
+  "relative group flex flex-nowrap py-3 px-4 pl-10 rounded-lg border border-black/15 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:text-black dark:hover:text-white transition-colors duration-300 ease-in-out",
+  as === "button" ? "w-full text-start" : "",
+  className ?? "",
+]
+  .filter(Boolean)
+  .join(" ");
 ---
 
-<a href={href} target={target} rel={rel} class="relative group flex flex-nowrap py-3 px-4 pl-10 rounded-lg border border-black/15 dark:border-white/20 hover:bg-black/5 dark:hover:bg-white/5 hover:text-black dark:hover:text-white transition-colors duration-300 ease-in-out">
-  <div class="flex flex-col flex-1 truncate">
-    <div class="font-black">
-      {entry.data.title}
-    </div>
+<Tag {...tagAttrs} {...rest} class={classes}>
+  <div class:list={["flex flex-col flex-1", wrap ? "min-w-0" : "truncate"]}>
+    {hasTitleBadge ? (
+      <div class="flex flex-wrap items-center gap-2 font-black">
+        {entry.data.title}
+        <slot name="title-badge" />
+      </div>
+    ) : (
+      <div class="font-black">
+        {entry.data.title}
+      </div>
+    )}
     <div class="text-sm">
       {entry.data.description}
     </div>
+    <slot />
   </div>
-  <svg 
-    xmlns="http://www.w3.org/2000/svg" 
+  {hasAside && <slot name="aside" />}
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
     viewBox="0 0 24 24"
     class="absolute top-1/2 left-2 -translate-y-1/2 size-5 stroke-2 fill-none stroke-current">
     <line x1="5" y1="12" x2="19" y2="12" class="-translate-x-3 group-hover:translate-x-0 scale-x-0 group-hover:scale-x-100 transition-transform duration-300 ease-in-out" />
     <polyline points="12 5 5 12 12 19" class="translate-x-1 group-hover:translate-x-0 transition-transform duration-300 ease-in-out" />
   </svg>
-</a>
+</Tag>

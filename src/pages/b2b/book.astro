@@ -1,0 +1,47 @@
+---
+import PageLayout from "@layouts/PageLayout.astro";
+import Container from "@components/Container.astro";
+import BackToPrev from "@components/BackToPrev.astro";
+import BookingWizard from "@components/booking/BookingWizard.astro";
+import { formatToman } from "@lib/jalali";
+import type { BookingConfig } from "@lib/server/booking-types";
+import { loadBookingConfig } from "@lib/server/slots";
+
+let config: BookingConfig | null = null;
+try {
+  config = await loadBookingConfig();
+} catch (error) {
+  console.error("B2B booking page could not load config:", error);
+}
+---
+
+<PageLayout title="رزرو جلسه مشاوره B2B" description="انتخاب زمان و پرداخت آنلاین جلسه مشاوره کسب‌وکار">
+  <Container>
+    <div class="space-y-10">
+      <div class="animate">
+        <BackToPrev href="/b2b">بازگشت به صفحه مشاوره B2B</BackToPrev>
+      </div>
+
+      <div class="animate space-y-3">
+        <h1 class="text-2xl font-black text-black dark:text-white">رزرو جلسه مشاوره B2B 🚀</h1>
+        <p class="text-sm leading-7">
+          زمان جلسه رو انتخاب کنین و همینجا پرداخت کنین؛ لینک جلسه برای ایمیل سازمانی‌تون ارسال میشه.
+        </p>
+        {config && (
+          <p class="text-sm leading-7">
+            هزینه جلسه: <strong class="font-black text-black dark:text-white">{formatToman(config.price_b2b_toman)} تومان</strong>
+          </p>
+        )}
+      </div>
+
+      {config ? (
+        <BookingWizard mode="b2b" config={config} />
+      ) : (
+        <div class="rounded-2xl border border-red-200 bg-red-50/80 p-5 text-sm leading-7 text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-200">
+          سیستم رزرو موقتا در دسترس نیست. لطفا چند دقیقه بعد دوباره تلاش کنین یا توی تلگرام پیام بدین:
+          <a href="https://t.me/ashkanrmk" dir="ltr" class="font-bold underline underline-offset-2">t.me/ashkanrmk</a>
+        </div>
+      )}
+    </div>
+  </Container>
+</PageLayout>

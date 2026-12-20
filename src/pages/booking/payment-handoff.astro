@@ -1,0 +1,10 @@
+---
+import { validTrack } from "@lib/server/direct-payments";
+import { startUrl, zibalMode } from "@lib/server/zibal";
+
+const track = Astro.url.searchParams.get("trackId") ?? "";
+if (!validTrack(track) || (track.startsWith("mock-") !== (zibalMode() === "mock"))) {
+  return Astro.redirect("/consult/book", 302);
+}
+return Astro.redirect(startUrl(track), 302);
+---
