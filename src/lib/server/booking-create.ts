@@ -217,7 +217,7 @@ export async function createBooking(context: APIContext, complimentary = false) 
       return json(200, { resultUrl: `/booking/result?order=${encodeURIComponent(booking.id)}` });
     }
 
-    if (type !== "b2b" && consultGatewayEnabled()) {
+    if (type !== "b2b" && consultGatewayEnabled(request.headers.get("host")?.split(":")[0] ?? context.url.hostname)) {
       try {
         const payment = await startConsultPayment(booking, SESSION_TYPE_LABELS[type]);
         await pbUpdate("bookings", booking.id, {

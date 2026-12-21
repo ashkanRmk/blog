@@ -7,6 +7,7 @@ import BookingIcon from "@components/booking/BookingIcon.astro";
 import { formatJalaliDate, formatTehranTime, formatToman } from "@lib/jalali";
 import { formatNumber } from "@lib/utils";
 import type { BookingRecord, BookingSlotRecord } from "@lib/server/booking-types";
+import { consultPayable } from "@lib/server/consult-payment";
 import { listBookingSlots } from "@lib/server/bookings";
 import { pbGetOne } from "@lib/server/pocketbase";
 import { loadBookingConfig } from "@lib/server/slots";
@@ -154,7 +155,7 @@ const rowBorder = "border-b border-black/10 dark:border-white/10";
                       {booking.amount_toman === 0 ? "هزینه جلسه" : "مبلغ پرداخت‌شده"}
                     </span>
                   </th>
-                  <td class={cellValue}>{formatToman(booking.amount_toman)} تومان</td>
+                  <td class={cellValue}>{formatToman((consultPayable(booking.zibal_track_id) ?? booking.amount_toman * 10) / 10)} تومان</td>
                 </tr>
                 <tr class={rowBorder}>
                   <th scope="row" class={`${cellLabel} text-right font-normal`}>

@@ -5,7 +5,7 @@ import { PbRequestError, pbCreate, pbGetOne, pbList, pbUpdate } from "./pocketba
 import { toPbDate } from "./tehran-time";
 import { inquiry, verifyPayment } from "./zibal";
 
-import { isReconciledConsultPayment, usesConsultGateway, verifyConsultPayment } from "./consult-payment";
+import { isConfirmedConsultPayment, usesConsultGateway, verifyConsultPayment } from "./consult-payment";
 
 export class SlotConflictError extends Error {
   takenSlot: string;
@@ -223,7 +223,7 @@ export async function finalizePaidBooking(booking: BookingRecord, refNumber: str
 // trusting the webhook's delivery order or a browser-provided success flag.
 export async function reconcileConsultBooking(booking: BookingRecord): Promise<BookingRecord["status"]> {
   const payment = await verifyConsultPayment(booking);
-  if (isReconciledConsultPayment(payment)) {
+  if (isConfirmedConsultPayment(payment, booking)) {
     if (booking.status !== "paid" || (await listBookingSlots(booking.id)).some(slot => slot.state === "held")) {
       await finalizePaidBooking(booking, payment.trackingCode ?? null);
     }

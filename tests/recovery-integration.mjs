@@ -35,7 +35,7 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
       const order = JSON.parse(Buffer.concat(chunks));
       assert.equal(order.returnUrl, "https://rahmani.dev/api/booking/gateway-return");
       const paymentId = "pay" + gatewayOrders.size.toString().padStart(12,"0");
-      const info = { paymentId, orderId:order.orderId, original:order.amount, payable:order.amount, currency:"IRR",
+      const info = { paymentId, orderId:order.orderId, original:order.amount, payable:order.amount - 670, currency:"IRR",
         expires:Date.now()+900000, status:"Pending", checkoutUrl:"https://pay.devsquad.ir/#" + "a".repeat(48) };
       gatewayOrders.set(paymentId, info);
       return reply(200, info);
@@ -202,12 +202,20 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   first.evidence = "sms_policy";
   assert.equal((await notify(first)).status, 204);
   assert.equal(bucket("bookings").get(regular.id).status,"pending");
-  first.evidence = "bank_record";
   first.trackingCode = "PAY-" + first.paymentId;
-  first.reconciled = Date.now();
-  first.original += 10;
+  first.evidence = "merchant_sms_policy";
+  first.detected = Date.parse(regular.created) - 1000;
+  first.paidAt = first.detected;
+  assert.equal((await notify(first)).status, 204);
+  assert.equal(bucket("bookings").get(regular.id).status,"pending");
+  first.detected = Date.now();
+  first.paidAt = first.detected;
+  first.payable -= 10;
   assert.equal((await notify(first)).status, 409);
   assert.equal(bucket("bookings").get(regular.id).status,"pending");
+  first.payable += 10;
+  first.original += 10;
+  assert.equal((await notify(first)).status, 409);
   first.original -= 10;
   const applied = await Promise.all([notify(first),notify(first),back()]);
   assert.deepEqual(applied.map(r=>r.status), [204,204,303]);

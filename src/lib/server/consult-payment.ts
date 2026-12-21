@@ -11,17 +11,28 @@ export const CONSULT_PAYMENT_COOKIE = "consult_checkout";
 export const CONSULT_RETURN_PATH = "/api/booking/gateway-return";
 export const validConsultOrder = (id: unknown): id is string => typeof id === "string" && orderPattern.test(id);
 export const usesConsultGateway = (track: string | undefined) => Boolean(track?.startsWith(tag));
-export const consultGatewayEnabled = () => getEnv("CONSULT_PAYMENT_ENABLED") === "1";
+export function consultGatewayEnabled(host: string) {
+  const api = getEnv("CONSULT_PAYMENT_API");
+  return getEnv("CONSULT_PAYMENT_ENABLED") === "1" && (host === "rahmani.dev" ||
+    (!!api && /^http:\/\/127\.0\.0\.1:\d+$/.test(api)));
+}
+
+export function consultPayable(track: string | undefined) {
+  const parts = track?.startsWith(tag) ? track.slice(tag.length).split(":") : [];
+  if (parts.length !== 2 || !idPattern.test(parts[0]) || !/^[1-9]\d{0,12}$/.test(parts[1])) return null;
+  const value = Number(parts[1]);
+  return Number.isSafeInteger(value) && value % 10 === 0 ? value : null;
+}
 
 export function consultPaymentId(track: string | undefined) {
-  const id = track?.startsWith(tag) ? track.slice(tag.length) : "";
-  return idPattern.test(id) ? id : null;
+  const parts = track?.startsWith(tag) ? track.slice(tag.length).split(":") : [];
+  return idPattern.test(parts[0] ?? "") && (parts.length === 1 || consultPayable(track) !== null) ? parts[0] : null;
 }
 
 export type MerchantPayment = {
   paymentId: string; orderId: string; currency: "IRR"; original: number;
   payable: number; expires: number; status: string; evidence?: string;
-  reconciled?: number; trackingCode?: string; checkoutUrl?: string;
+  reconciled?: number; detected?: number; paidAt?: number; trackingCode?: string; checkoutUrl?: string;
 };
 
 async function request(path: string, body?: object): Promise<MerchantPayment> {
@@ -46,7 +57,9 @@ export class ConsultPaymentMismatch extends Error {}
 function validate(p: MerchantPayment, booking: BookingRecord, paymentId?: string) {
   if (!p || !idPattern.test(p.paymentId) || (paymentId && p.paymentId !== paymentId) ||
       p.orderId !== booking.id || p.currency !== "IRR" || p.original !== booking.amount_toman * 10 ||
-      p.payable !== p.original ||
+      !Number.isSafeInteger(p.payable) || p.payable < 1000 || p.payable % 10 !== 0 ||
+      p.payable > p.original || p.original - p.payable > 990 ||
+      (paymentId && p.payable !== (consultPayable(booking.zibal_track_id) ?? p.original)) ||
       !Number.isSafeInteger(p.expires) || p.expires <= 0 || !statuses.has(p.status)) {
     throw new ConsultPaymentMismatch("Consultation payment binding mismatch");
   }
@@ -64,7 +77,7 @@ export async function startConsultPayment(booking: BookingRecord, description: s
       checkout.search || checkout.username || checkout.password || !tokenPattern.test(checkout.hash.slice(1))) {
     throw new Error("Invalid consultation checkout URL");
   }
-  return { binding: tag + p.paymentId, checkoutUrl: checkout.href, expires: p.expires, payable: p.payable };
+  return { binding: tag + p.paymentId + (p.payable === p.original ? "" : ":" + p.payable), checkoutUrl: checkout.href, expires: p.expires, payable: p.payable };
 }
 
 export async function verifyConsultPayment(booking: BookingRecord) {
@@ -75,10 +88,14 @@ export async function verifyConsultPayment(booking: BookingRecord) {
   return p;
 }
 
-export function isReconciledConsultPayment(p: MerchantPayment) {
-  return p.status === "Paid" && p.evidence === "bank_record" &&
-    typeof p.reconciled === "number" && Number.isSafeInteger(p.reconciled) && p.reconciled > 0 &&
-    p.trackingCode === "PAY-" + p.paymentId;
+export function isConfirmedConsultPayment(p: MerchantPayment, booking: BookingRecord) {
+  if (p.status !== "Paid" || p.trackingCode !== "PAY-" + p.paymentId) return false;
+  if (p.evidence === "bank_record" && Number.isSafeInteger(p.reconciled) && (p.reconciled ?? 0) > 0) return true;
+  if (p.evidence !== "merchant_sms_policy" || consultPayable(booking.zibal_track_id) !== p.payable ||
+      p.payable >= p.original) return false;
+  const created = Date.parse(booking.created);
+  return Number.isFinite(created) && Number.isSafeInteger(p.detected) && Number.isSafeInteger(p.paidAt) &&
+    p.detected! >= created && p.paidAt! >= p.detected! && p.paidAt! < p.expires;
 }
 
 export function authenticateConsultEvent(raw: Buffer, provided: string | null) {
