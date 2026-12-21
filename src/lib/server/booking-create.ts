@@ -11,7 +11,7 @@ import {
   sweepExpiredHolds,
 } from "@lib/server/bookings";
 import { freeBusy } from "@lib/server/google-calendar";
-import { pbCreate, pbUpdate } from "@lib/server/pocketbase";
+import { pbCreate, PbRequestError, pbUpdate } from "@lib/server/pocketbase";
 import { rateLimit, requestIp } from "@lib/server/rate-limit";
 import { isOnRuleGrid, loadActiveRules, loadBookingConfig, loadPbBusyIntervals, overlapsBusy } from "@lib/server/slots";
 import { toPbDate } from "@lib/server/tehran-time";
@@ -20,6 +20,8 @@ import { requestPayment, siteUrl, startUrl } from "@lib/server/zibal";
 import { CONSULT_PAYMENT_COOKIE, CONSULT_RETURN_PATH, consultGatewayEnabled, startConsultPayment } from "./consult-payment";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const EMAIL_ERROR = "لطفاً یک آدرس ایمیل معتبر وارد کنین. دعوت‌نامهٔ جلسه به همین ایمیل ارسال می‌شه.";
 
 const SESSION_TYPES: SessionTypeKey[] = ["single", "immediate", "b2b"];
 
@@ -96,7 +98,7 @@ export async function createBooking(context: APIContext, complimentary = false) 
   }
 
   if (!email || !EMAIL_PATTERN.test(email)) {
-    return badRequest("فرمت ایمیل معتبر نیست.");
+    return json(400, { field: "email", message: EMAIL_ERROR });
   }
 
   // No format check on purpose: people paste usernames, t.me links or phone
@@ -256,7 +258,10 @@ export async function createBooking(context: APIContext, complimentary = false) 
 
     return json(200, { paymentUrl: startUrl(payment.trackId) });
   } catch (error) {
-    console.error("Booking creation failed:", error);
+    if (error instanceof PbRequestError && error.status === 400 && error.data?.data?.email) {
+      return json(400, { field: "email", message: EMAIL_ERROR });
+    }
+    console.error("Booking creation failed:", error instanceof PbRequestError ? error.message : error);
     return json(500, { message: "ثبت رزرو با خطا مواجه شد. لطفا دوباره تلاش کنین." });
   }
 }

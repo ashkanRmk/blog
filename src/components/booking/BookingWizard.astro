@@ -616,7 +616,7 @@ const stepFormTitle = isFree ? "۲. اطلاعات جلسه" : startsWithTime ? 
           body: JSON.stringify(payload),
         });
 
-        let result: { paymentUrl?: string; resultUrl?: string; message?: string; takenSlot?: string } = {};
+        let result: { paymentUrl?: string; resultUrl?: string; message?: string; takenSlot?: string; field?: string } = {};
         try {
           result = await response.json();
         } catch {
@@ -635,6 +635,11 @@ const stepFormTitle = isFree ? "۲. اطلاعات جلسه" : startsWithTime ? 
         if (!response.ok || !target) {
           restoreSubmit();
           setFormMessage(result.message ?? "ثبت رزرو با خطا مواجه شد. لطفا دوباره تلاش کنین.");
+          if (response.status === 400 && result.field === "email") {
+            setFieldError("email", true);
+            const emailInput = form.elements.namedItem("email");
+            if (emailInput instanceof HTMLElement) emailInput.focus();
+          }
           return;
         }
 

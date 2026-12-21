@@ -88,6 +88,9 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
     for await (const chunk of req) chunks.push(chunk);
     const data = JSON.parse(Buffer.concat(chunks).toString());
     if (req.method === "POST") {
+      if (name === "bookings" && data.email === "bad@example.1") {
+        return reply(400, {message:"Failed to create record.",data:{email:{code:"validation_invalid_email",message:"must be a valid email address"}}});
+      }
       if (name === "booking_slots" && [...rows.values()].some(item => item.start_utc === data.start_utc && item.state !== "released")) return reply(400, {});
       const id = (++nextId).toString(36).padStart(15, "a");
       const item = {id, created: new Date().toISOString(), ...data};
@@ -177,6 +180,12 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   assert.equal([...bucket("booking_slots").values()][0].state, "booked");
   assert.match(await (await get(resultUrl)).text(), /جلسه بدون پرداخت رزرو شد/);
   assert.equal((await post("/api/booking/free/create", {...contact, slots:[slots[0]]})).status, 409);
+  const invalidEmail = await post("/api/booking/create", {...contact, type:"single", slots:[slots[1]], email:"bad@example.1"});
+  assert.equal(invalidEmail.status, 400);
+  const invalidEmailResult = await invalidEmail.json();
+  assert.equal(invalidEmailResult.field, "email");
+  assert.match(invalidEmailResult.message, /ایمیل/);
+  assert.equal(gatewayOrders.size, 0);
   const paid = await post("/api/booking/create", {...contact, type:"single", slots:[slots[1]]});
   assert.equal(paid.status, 200, await paid.clone().text());
   assert.equal(new URL((await paid.json()).paymentUrl).origin, "https://pay.devsquad.ir");
