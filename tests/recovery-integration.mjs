@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -22,9 +23,32 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   };
   let nextId = 0;
   let paymentWrites = 0;
+  const gatewayOrders = new Map();
+  const signing = "test-only-key-never-use-in-production-0000";
+  const merchant = "test-consult-merchant-key";
+  const gatewayApi = createServer(async (req,res) => {
+    const reply = (status, info) => res.writeHead(status, {"content-type":"application/json"}).end(JSON.stringify(info));
+    if (req.headers["x-payment-key"] !== merchant) return reply(401, {});
+    if (req.method === "POST" && req.url === "/api/payments/v1/create") {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const order = JSON.parse(Buffer.concat(chunks));
+      assert.equal(order.returnUrl, "https://rahmani.dev/api/booking/gateway-return");
+      const paymentId = "pay" + gatewayOrders.size.toString().padStart(12,"0");
+      const info = { paymentId, orderId:order.orderId, original:order.amount, payable:order.amount, currency:"IRR",
+        expires:Date.now()+900000, status:"Pending", checkoutUrl:"https://pay.devsquad.ir/#" + "a".repeat(48) };
+      gatewayOrders.set(paymentId, info);
+      return reply(200, info);
+    }
+    const id = /^\/api\/payments\/v1\/([a-z0-9]+)\/verify$/.exec(req.url)?.[1];
+    return gatewayOrders.has(id) ? reply(200, gatewayOrders.get(id)) : reply(404, {});
+  });
+  gatewayApi.listen(0,host); await once(gatewayApi,"listening");
+  t.after(() => new Promise(resolve => gatewayApi.close(resolve)));
+
   const config = {
     session_duration_min: 60, min_lead_hours: 1, booking_window_days: 5, pending_ttl_min: 15,
-    price_single_toman: 200000, price_b2b_toman: 600000, price_immediate_toman: 400000,
+    price_single_toman: 4500000, price_b2b_toman: 600000, price_immediate_toman: 5700000,
   };
   const rules = ["sun","mon","tue","wed","thu","fri","sat"].map(weekday => ({weekday, start_time: "09:00", end_time: "16:00"}));
   const pb = createServer(async (req, res) => {
@@ -85,7 +109,10 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   const base = `http://${host}:${port}`;
   const child = spawn(process.execPath, ["dist/server/entry.mjs"], {
     env: { PATH: process.env.PATH, NODE_ENV: "production", PB_SERVICE_EMAIL: "fixture@example.invalid", PB_SERVICE_PASSWORD: "fixture-only", HOST: host, PORT: String(port), SITE_URL: base,
-      PB_URL: `http://${host}:${pb.address().port}`, ZIBAL_MODE: "mock", ZIBAL_ALLOW_MOCK: "1" },
+      PB_URL: `http://${host}:${pb.address().port}`, CONSULT_PAYMENT_ENABLED:"1",
+      CONSULT_PAYMENT_API:`http://${host}:${gatewayApi.address().port}`, CONSULT_PAYMENT_KEY:merchant,
+      CONSULT_PAYMENT_SIGNING_SECRET:signing, CONSULT_PAYMENT_RETURN_URL:"https://rahmani.dev/api/booking/gateway-return",
+      ZIBAL_MODE: "mock", ZIBAL_ALLOW_MOCK: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let log = "";
@@ -152,8 +179,58 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   assert.equal((await post("/api/booking/free/create", {...contact, slots:[slots[0]]})).status, 409);
   const paid = await post("/api/booking/create", {...contact, type:"single", slots:[slots[1]]});
   assert.equal(paid.status, 200, await paid.clone().text());
-  assert.equal(new URL((await paid.json()).paymentUrl).pathname, "/booking/mock-gateway");
-  assert.equal([...bucket("bookings").values()][1].amount_toman, config.price_single_toman);
+  assert.equal(new URL((await paid.json()).paymentUrl).origin, "https://pay.devsquad.ir");
+  const regular = [...bucket("bookings").values()][1];
+  assert.equal(regular.amount_toman, config.price_single_toman);
+  const first = [...gatewayOrders.values()][0];
+  assert.equal(first.original, config.price_single_toman * 10);
+  assert.equal(regular.status, "pending");
+  const cookie = paid.headers.get("set-cookie")?.split(";")[0];
+  assert.ok(cookie);
+  const back = () => fetch(base + "/api/booking/gateway-return", {headers:{cookie},redirect:"manual"});
+  const notify = (target, auth = true) => {
+    const raw = JSON.stringify({merchantOrderId:target.orderId,paymentId:target.paymentId});
+    return fetch(base + "/api/booking/gateway-webhook", {method:"POST", headers:{"content-type":"application/json",
+      "x-payment-signature":auth ? createHmac("sha256",signing).update(raw).digest("hex") : "0".repeat(64)}, body:raw});
+  };
+  assert.equal((await notify(first,false)).status, 401);
+  assert.equal((await notify({...first,paymentId:"pay111111111111"})).status, 409);
+  assert.equal((await get("/api/booking/gateway-return")).headers.get("location"), "/consult/book");
+  assert.equal((await get(`/api/booking/callback?orderId=${regular.id}&trackId=${encodeURIComponent(regular.zibal_track_id)}&success=0`)).status,302);
+  assert.equal(bucket("bookings").get(regular.id).status,"pending");
+  first.status = "Paid";
+  first.evidence = "sms_policy";
+  assert.equal((await notify(first)).status, 204);
+  assert.equal(bucket("bookings").get(regular.id).status,"pending");
+  first.evidence = "bank_record";
+  first.trackingCode = "PAY-" + first.paymentId;
+  first.reconciled = Date.now();
+  first.original += 10;
+  assert.equal((await notify(first)).status, 409);
+  assert.equal(bucket("bookings").get(regular.id).status,"pending");
+  first.original -= 10;
+  const applied = await Promise.all([notify(first),notify(first),back()]);
+  assert.deepEqual(applied.map(r=>r.status), [204,204,303]);
+  assert.equal(bucket("bookings").get(regular.id).status,"paid");
+  assert.equal([...bucket("booking_slots").values()].find(s=>s.booking===regular.id).state,"booked");
+  assert.match(await (await get(applied[2].headers.get("location"))).text(), /رزروت ثبت شد/);
+  const immediate = await post("/api/booking/create", {...contact, type:"immediate", slots:[]});
+  assert.equal(immediate.status, 200);
+  const second = [...gatewayOrders.values()][1];
+  assert.equal(second.original, config.price_immediate_toman*10);
+  second.status = "Cancelled";
+  assert.equal((await notify(second)).status, 204);
+  assert.equal(bucket("bookings").get(second.orderId).status,"canceled");
+  const expiring = await post("/api/booking/create", {...contact, type:"single", slots:[slots[2]]});
+  assert.equal(expiring.status, 200);
+  const third = [...gatewayOrders.values()][2];
+  third.status = "Expired";
+  assert.equal((await notify(third)).status, 204);
+  assert.equal(bucket("bookings").get(third.orderId).status,"expired");
+  assert.equal([...bucket("booking_slots").values()].find(s=>s.booking===third.orderId).state,"released");
+  const b2b = await post("/api/booking/create",{...contact,type:"b2b",company_name:"Fixture",slots:[slots[3]]});
+  assert.equal(b2b.status,200);
+  assert.equal(new URL((await b2b.json()).paymentUrl).pathname, "/booking/mock-gateway");
   assert.equal((await post("/api/booking/create", null)).status, 400);
 
   if (process.env.PLAYWRIGHT_MODULE) {

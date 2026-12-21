@@ -17,6 +17,8 @@ import { isOnRuleGrid, loadActiveRules, loadBookingConfig, loadPbBusyIntervals, 
 import { toPbDate } from "@lib/server/tehran-time";
 import { requestPayment, siteUrl, startUrl } from "@lib/server/zibal";
 
+import { CONSULT_PAYMENT_COOKIE, CONSULT_RETURN_PATH, consultGatewayEnabled, startConsultPayment } from "./consult-payment";
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const SESSION_TYPES: SessionTypeKey[] = ["single", "immediate", "b2b"];
@@ -213,6 +215,25 @@ export async function createBooking(context: APIContext, complimentary = false) 
     if (complimentary) {
       await withBookingLock(booking.id, () => finalizePaidBooking(booking, null));
       return json(200, { resultUrl: `/booking/result?order=${encodeURIComponent(booking.id)}` });
+    }
+
+    if (type !== "b2b" && consultGatewayEnabled()) {
+      try {
+        const payment = await startConsultPayment(booking, SESSION_TYPE_LABELS[type]);
+        await pbUpdate("bookings", booking.id, {
+          zibal_track_id: payment.binding,
+          expires_at: toPbDate(new Date(payment.expires)),
+        });
+        context.cookies.set(CONSULT_PAYMENT_COOKIE, booking.id, {
+          path: CONSULT_RETURN_PATH, httpOnly: true, secure: true, sameSite: "lax", maxAge: 86400,
+        });
+        return json(200, { paymentUrl: payment.checkoutUrl });
+      } catch {
+        // A transport error can happen after the gateway has created a payment.
+        // No checkout link was issued; preserve the hold until the normal sweep.
+        console.error("Consultation gateway checkout could not be started");
+        return json(502, { message: "اتصال به درگاه پرداخت ممکن نشد. لطفا چند دقیقه بعد دوباره تلاش کنین." });
+      }
     }
 
     let payment;

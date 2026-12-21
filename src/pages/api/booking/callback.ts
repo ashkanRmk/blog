@@ -3,6 +3,7 @@ import { withBookingLock } from "@lib/server/booking-lock";
 import type { BookingRecord } from "@lib/server/booking-types";
 import { finalizePaidBooking, logPayment, releaseHeldSlots } from "@lib/server/bookings";
 import { pbGetOne, pbUpdate } from "@lib/server/pocketbase";
+import { usesConsultGateway } from "@lib/server/consult-payment";
 import { verifyPayment } from "@lib/server/zibal";
 
 export const GET: APIRoute = async ({ url, redirect }) => {
@@ -41,7 +42,7 @@ export const GET: APIRoute = async ({ url, redirect }) => {
       // Fail closed: the callback is unauthenticated, so nothing is allowed to
       // mutate state unless the caller presents the exact trackId this booking
       // was registered with at the gateway.
-      if (!fresh.zibal_track_id || !trackId || trackId !== fresh.zibal_track_id) {
+      if (usesConsultGateway(fresh.zibal_track_id) || !fresh.zibal_track_id || !trackId || trackId !== fresh.zibal_track_id) {
         console.error(`Track id mismatch for booking ${fresh.id}: got "${trackId}"`);
         return;
       }

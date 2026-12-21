@@ -5,6 +5,8 @@ import { PbRequestError, pbCreate, pbGetOne, pbList, pbUpdate } from "./pocketba
 import { toPbDate } from "./tehran-time";
 import { inquiry, verifyPayment } from "./zibal";
 
+import { isReconciledConsultPayment, usesConsultGateway, verifyConsultPayment } from "./consult-payment";
+
 export class SlotConflictError extends Error {
   takenSlot: string;
 
@@ -217,11 +219,33 @@ export async function finalizePaidBooking(booking: BookingRecord, refNumber: str
   return updated;
 }
 
+// Caller holds the existing booking lock. Verify current state instead of
+// trusting the webhook's delivery order or a browser-provided success flag.
+export async function reconcileConsultBooking(booking: BookingRecord): Promise<BookingRecord["status"]> {
+  const payment = await verifyConsultPayment(booking);
+  if (isReconciledConsultPayment(payment)) {
+    if (booking.status !== "paid" || (await listBookingSlots(booking.id)).some(slot => slot.state === "held")) {
+      await finalizePaidBooking(booking, payment.trackingCode ?? null);
+    }
+    return "paid";
+  }
+  if (booking.status !== "pending") return booking.status;
+  if (payment.status === "Cancelled" || payment.status === "Failed" || payment.status === "Expired") {
+    const status = payment.status === "Cancelled" ? "canceled" : payment.status === "Failed" ? "failed" : "expired";
+    await releaseHeldSlots(booking.id);
+    await pbUpdate("bookings", booking.id, { status });
+    return status;
+  }
+  // Unreconciled detections and reviews are not payments or proof of no funds.
+  return "pending";
+}
+
 // Reconcile one expired pending booking: finalize it as paid if Zibal says the
 // user actually paid (lost callback), otherwise release its holds and expire it.
 // Caller must hold the booking lock. Returns the booking's final status.
 export async function reconcileExpiredBooking(bookingId: string): Promise<BookingRecord["status"] | null> {
   const booking = await pbGetOne<BookingRecord>("bookings", bookingId);
+  if (usesConsultGateway(booking.zibal_track_id)) return reconcileConsultBooking(booking);
   if (booking.status !== "pending") {
     return booking.status;
   }
