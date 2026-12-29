@@ -36,7 +36,21 @@ function pbBaseUrl(): string {
   return (getEnv("PB_URL") ?? "https://pocket.devsquad.ir").replace(/\/+$/, "");
 }
 
-let cachedToken: string | null = null;
+const TOKEN_RENEWAL_SKEW_MS = 60_000;
+let cachedToken: { value: string; expiresAt: number } | null = null;
+let authenticationInFlight: Promise<string> | null = null;
+
+// PocketBase's list rules can return HTTP 200 with no records for an expired
+// token. Read the server-issued JWT expiration for cache scheduling only;
+// PocketBase still validates authentication and permissions on every request.
+function tokenExpiry(token: string): number {
+  try {
+    const payload = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8"));
+    const expiry = typeof payload.exp === "number" ? payload.exp * 1000 : NaN;
+    if (Number.isFinite(expiry) && expiry > Date.now()) return expiry;
+  } catch { /* malformed credentials must not enter the cache */ }
+  throw new Error("PocketBase returned a token without a valid future expiration");
+}
 
 function serviceCredentials(): { identity: string; password: string } | null {
   const serviceEmail = getEnv("PB_SERVICE_EMAIL");
@@ -58,8 +72,19 @@ async function authenticate(body: { identity: string; password: string }): Promi
   if (response.status !== 200 || !response.json?.token) {
     throw new PbRequestError(response.status, response.json as PbErrorBody | null, path);
   }
-  cachedToken = response.json.token;
-  return cachedToken;
+  const token = response.json.token;
+  cachedToken = { value: token, expiresAt: tokenExpiry(token) };
+  return token;
+}
+
+async function serviceToken(credentials: { identity: string; password: string }): Promise<string> {
+  if (cachedToken && cachedToken.expiresAt > Date.now() + TOKEN_RENEWAL_SKEW_MS) {
+    return cachedToken.value;
+  }
+  if (!authenticationInFlight) {
+    authenticationInFlight = authenticate(credentials).finally(() => { authenticationInFlight = null; });
+  }
+  return authenticationInFlight;
 }
 
 async function pbRequest<T>(
@@ -69,7 +94,7 @@ async function pbRequest<T>(
   allowReauth = true
 ): Promise<T> {
   const credentials = serviceCredentials();
-  const token = credentials ? cachedToken ?? (await authenticate(credentials)) : null;
+  const token = credentials ? await serviceToken(credentials) : null;
 
   const url = new URL(`${pbBaseUrl()}${path}`);
   for (const [key, value] of Object.entries(options.query ?? {})) {
@@ -84,7 +109,7 @@ async function pbRequest<T>(
   });
 
   if ((response.status === 401 || response.status === 403) && token) {
-    cachedToken = null;
+    if (cachedToken?.value === token) cachedToken = null;
     if (allowReauth) {
       return pbRequest<T>(method, path, options, false);
     }

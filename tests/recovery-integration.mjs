@@ -51,6 +51,16 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
     price_single_toman: 4500000, price_b2b_toman: 600000, price_immediate_toman: 5700000,
   };
   const rules = ["sun","mon","tue","wed","thu","fri","sat"].map(weekday => ({weekday, start_time: "09:00", end_time: "16:00"}));
+  let scopedToken;
+  let tokenExpiresAt = 0;
+  let authorizationCount = 0;
+  const makeToken = () => {
+    authorizationCount++;
+    const exp = Math.floor(Date.now() / 1000) + (authorizationCount === 1 ? 3 : 3600);
+    tokenExpiresAt = exp * 1000;
+    return [Buffer.from(JSON.stringify({alg:"HS256",typ:"JWT"})).toString("base64url"),
+      Buffer.from(JSON.stringify({exp,nonce:authorizationCount})).toString("base64url"), "fixture"].join(".");
+  };
   const pb = createServer(async (req, res) => {
     const url = new URL(req.url, "http://fixture");
     const [, name, key] = /^\/api\/collections\/([a-z_]+)\/records(?:\/([a-z0-9]+))?$/.exec(url.pathname) ?? [];
@@ -63,9 +73,13 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
       for await (const chunk of req) chunks.push(chunk);
       const data = JSON.parse(Buffer.concat(chunks).toString());
       return req.method === "POST" && data.identity === "fixture@example.invalid" && data.password === "fixture-only"
-        ? reply(200, {token:"fixture-scoped-token"}) : reply(400, {});
+        ? reply(200, {token:scopedToken = makeToken()}) : reply(400, {});
     }
-    if (req.headers.authorization !== "fixture-scoped-token") return reply(403, {});
+    if (req.headers.authorization !== scopedToken || Date.now() >= tokenExpiresAt) {
+      // PocketBase list rules intentionally return an empty 200 for unauthenticated requests.
+      if (req.method === "GET" && name && !key) return reply(200, {items:[],page:1,totalPages:0});
+      return reply(403, {});
+    }
     if (!name) return reply(404, {message: "unexpected fixture URL"});
     const rows = bucket(name);
     if (req.method === "GET" && key) return rows.has(key) ? reply(200, rows.get(key)) : reply(404, {});
@@ -132,6 +146,13 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
     if (i === 50 || child.exitCode !== null) assert.fail("App did not start: " + log);
     await new Promise(resolve => setTimeout(resolve, 100));
   }
+  const initialBooking = await get("/consult/book");
+  assert.match(await initialBooking.text(), /data-booking-root/, "initial booking must load");
+  assert.equal(authorizationCount, 1);
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, tokenExpiresAt - Date.now() + 100)));
+  const afterExpiry = await get("/consult/book");
+  assert.match(await afterExpiry.text(), /data-booking-root/, "booking must remain available after cached JWT expires");
+  assert.equal(authorizationCount, 2, "expired scoped credential must be renewed");
   for (const [path, content] of [["/pay", "پرداخت آنلاین"], ["/links", "kollab.ir"], ["/book", "رزرو بدون پرداخت"],
     ["/consult/book", "رزرو جلسه مشاوره"], ["/b2b/book", "data-booking-root"]]) {
     const page = await get(path);
