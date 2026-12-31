@@ -52,8 +52,10 @@ function performRequest<T>(url: string, options: HttpsJsonOptions, rejectUnautho
       (response) => {
         let responseText = "";
 
-        response.on("data", (chunk) => {
-          responseText += chunk.toString();
+        // Decode across chunk boundaries so split UTF-8 characters stay intact.
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          responseText += chunk;
         });
 
         response.on("end", () => {
