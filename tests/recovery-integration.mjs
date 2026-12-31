@@ -86,6 +86,10 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
     if (req.method === "GET") {
       const filter = url.searchParams.get("filter") ?? "";
       let items = [...rows.values()];
+      if (name === "blog_comments") {
+        const slug = /^post_slug = "([^"]+)"$/.exec(filter)?.[1];
+        items = items.filter(item => item.post_slug === slug);
+      }
       if (name === "booking_config") items = [config];
       if (name === "availability_rules") items = rules;
       if (name === "bookings" && filter.includes("expires_at <=")) items = [];
@@ -153,6 +157,31 @@ test("built recovery app: payment, cancellations, bookable slots and existing pa
   const afterExpiry = await get("/consult/book");
   assert.match(await afterExpiry.text(), /data-booking-root/, "booking must remain available after cached JWT expires");
   assert.equal(authorizationCount, 2, "expired scoped credential must be renewed");
+
+  await t.test("post comments keep emails private and replies on the same post", async () => {
+    const input = { post_slug: "me", name: "Reader", email: "reader@example.test", body: "سلام" };
+    const submit = changes => post("/api/comments", { ...input, ...changes });
+    const read = async slug => (await get("/api/comments?post_slug=" + slug)).json();
+    assert.equal((await submit({ email: "invalid" })).status, 400);
+    assert.equal((await submit({ body: "x".repeat(1001) })).status, 400);
+    assert.equal((await submit({ post_slug: "unpublished-post" })).status, 404);
+    assert.equal((await submit({ created_at: "2000-01-01", legacy_id: 9 })).status, 201);
+    const [root] = await read("me");
+    assert.equal(root.parent, null);
+    assert.equal(root.body, input.body);
+    assert.ok(!("email" in root));
+    assert.ok(!root.created_at.startsWith("2000"));
+    const stored = bucket("blog_comments").get(root.id);
+    assert.equal(stored.email, input.email);
+    assert.ok(!("legacy_id" in stored));
+    assert.equal((await submit({ parent: "s00000000000010" })).status, 400);
+    assert.equal((await submit({ parent: root.id, post_slug: "gymnastic" })).status, 400);
+    assert.equal((await submit({ parent: root.id })).status, 201);
+    const thread = await read("me");
+    assert.equal(thread.length, 2);
+    assert.equal(thread[1].parent, root.id);
+    assert.deepEqual(await read("gymnastic"), []);
+  });
   for (const [path, content] of [["/pay", "پرداخت آنلاین"], ["/links", "kollab.ir"], ["/book", "رزرو بدون پرداخت"],
     ["/consult/book", "رزرو جلسه مشاوره"], ["/b2b/book", "data-booking-root"]]) {
     const page = await get(path);

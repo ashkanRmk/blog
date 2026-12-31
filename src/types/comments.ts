@@ -1,18 +1,12 @@
 export type Comment = {
-  id: number;
+  id: string;
   created_at: string;
-  email: string;
   name: string;
   post_slug: string;
   body: string;
-  parent: number | null;
+  parent: string | null;
 };
 
-export type CreateCommentInput = {
+export type CreateCommentInput = Pick<Comment, "name" | "post_slug" | "body" | "parent"> & {
   email: string;
-  name: string;
-  post_slug: string;
-  body: string;
-  created_at: string;
-  parent: number | null;
 };

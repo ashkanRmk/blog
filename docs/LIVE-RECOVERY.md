@@ -14,8 +14,6 @@ production build under test. Never copy production credentials into a preview.
 ```sh
 export PB_URL=http://127.0.0.1:19093
 export SITE_URL=http://127.0.0.1:19094
-export PUBLIC_SUPABASE_URL=http://127.0.0.1:19093
-export PUBLIC_SUPABASE_ANON_KEY=recovery-local-only
 export ZIBAL_MODE=mock ZIBAL_ALLOW_MOCK=1
 pnpm exec astro check
 pnpm exec astro build

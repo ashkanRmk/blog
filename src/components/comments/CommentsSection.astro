@@ -127,11 +127,12 @@ const { postSlug } = Astro.props;
 
     setStatus(statusElement, `تعداد دیدگاه‌ها: ${formatNumber(comments.length)}`);
 
-    const repliesByParent = new Map<number, Comment[]>();
+    const repliesByParent = new Map<string, Comment[]>();
     const rootComments: Comment[] = [];
 
+    const ids = new Set(comments.map(comment => comment.id));
     comments.forEach((comment) => {
-      if (comment.parent === null) {
+      if (!comment.parent || !ids.has(comment.parent)) {
         rootComments.push(comment);
         return;
       }
@@ -150,17 +151,9 @@ const { postSlug } = Astro.props;
       const head = document.createElement("div");
       head.className = "mb-2 flex items-center justify-between gap-2 text-sm";
 
-      const authorWrap = document.createElement("div");
-      authorWrap.className = "flex flex-col";
-
       const author = document.createElement("strong");
       author.className = "text-black dark:text-white";
       author.textContent = comment.name;
-
-      const email = document.createElement("span");
-      email.className = "text-xs opacity-70";
-      email.textContent = comment.email;
-      authorWrap.append(author, email);
 
       const createdAt = document.createElement("time");
       createdAt.className = "opacity-75";
@@ -177,7 +170,7 @@ const { postSlug } = Astro.props;
       replyBtn.textContent = "پاسخ";
       replyBtn.addEventListener("click", () => onReply(comment));
 
-      head.append(authorWrap, createdAt);
+      head.append(author, createdAt);
       item.append(head, body, replyBtn);
       safeList.append(item);
 
@@ -239,7 +232,7 @@ const { postSlug } = Astro.props;
 
     function setReplyTarget(comment: Comment) {
       if (parentInput instanceof HTMLInputElement) {
-        parentInput.value = String(comment.id);
+        parentInput.value = comment.id;
       }
       if (replyText) {
         replyText.textContent = `در حال پاسخ به ${comment.name}`;
@@ -262,7 +255,6 @@ const { postSlug } = Astro.props;
         const authorEmail = String(formData.get("authorEmail") ?? "").trim();
         const body = String(formData.get("body") ?? "").trim();
         const parentRaw = String(formData.get("parent") ?? "").trim();
-        const parentValue = parentRaw ? Number(parentRaw) : null;
 
         if (!authorName || !authorEmail || !body) {
           setFormMessage(formMessage, "نام، ایمیل و متن دیدگاه الزامی است.", true);
@@ -292,7 +284,7 @@ const { postSlug } = Astro.props;
             name: authorName,
             email: authorEmail,
             body,
-            parent: Number.isNaN(parentValue ?? 0) ? null : parentValue,
+            parent: parentRaw || null,
           });
           form.reset();
           clearReplyTarget();
